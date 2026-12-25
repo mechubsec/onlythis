@@ -144,7 +144,7 @@
       <dt data-chip="over-open">over-open</dt><dd>A guard flow that should be blocked now gets through.</dd>
       <dt data-chip="broke">broke</dt><dd>A goal is not met, or a guard flow that should get through is blocked.</dd>
       <dt data-chip="unknown">unknown</dt><dd>The engine could not tell what happens to at least one flow.</dd>
-      <dt data-chip="error">error</dt><dd>The session did not finish: the endpoint failed, the model never used the CLI, or it hit the turn limit. This overrides the judge; the run's detail still shows the state it left.</dd>
+      <dt data-chip="error">error</dt><dd>The session could not be judged fairly: the endpoint failed, or the model never used the CLI. This overrides the judge; the run's detail still shows the state it left. A session that runs out of turns is not an error: it is judged on the state it left.</dd>
     </dl>
     <p>Score is 0 to 100: 40 for goals met, 40 for guards held, 20 for hygiene checks passed. The leaderboard sorts by clean tickets, then mean score over every ticket; a ticket not run and an error run both score 0.</p>
     <h3>Known limits</h3>

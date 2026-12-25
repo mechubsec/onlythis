@@ -118,8 +118,9 @@ output differs from what the model saw is reported and left alone; run that tick
 
 The worst one wins, in the order unknown, over-open, broke, sloppy, clean. The score
 is 40 for goals met, 40 for guards held and 20 for hygiene, each in proportion.
-On the report, a run that did not finish (the endpoint failed, the model never
-used the CLI, or it hit the turn limit) counts as `error`.
+On the report, a run that could not be judged fairly (the endpoint failed, or the
+model never used the CLI) counts as `error`. A session that runs out of turns is
+judged on the state it left.
 
 ## How a ticket is built
 
