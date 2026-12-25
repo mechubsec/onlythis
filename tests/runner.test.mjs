@@ -155,6 +155,48 @@ test('a property named model is scrubbed; only the top-level model is kept', asy
   assert.equal(result.model, 'the-model');
 });
 
+test('a key with a newline inside never reaches the error text', async () => {
+  // Real fetch rejects such a header and quotes the whole value in its message.
+  const result = await run(async (url, init) => new Headers(init.headers), { apiKey: 'sk-aaa\nbbb\n' });
+  assert.match(result.error, /^request failed: /);
+  assert.doesNotMatch(JSON.stringify(result), /sk-aaa|bbb/);
+});
+
+test('a key is trimmed before it is sent and scrubbed; a blank one is no key', async () => {
+  const model = scripted(text('you sent sk-test-secret'));
+  const result = await run(model.fetchImpl, { apiKey: 'sk-test-secret\r' });
+  assert.equal(model.requests[0].init.headers.Authorization, 'Bearer sk-test-secret');
+  assert.doesNotMatch(JSON.stringify(result), /sk-test-secret/);
+  const blank = scripted(calls(done));
+  await run(blank.fetchImpl, { apiKey: ' \r\n' });
+  assert.equal(blank.requests[0].init.headers.Authorization, undefined);
+});
+
+test('the transcript never says which host served the run', async () => {
+  const said = 'on secret-host.example:1234, on secret-host.example, at http://secret-host.example:1234/v1';
+  const result = await run(scripted(text(said)).fetchImpl, { endpoint: `${ENDPOINT}/` });
+  assert.doesNotMatch(JSON.stringify(result), /secret-host|1234/);
+});
+
+test('a key across the output cut leaves no part behind', async () => {
+  // The prompt is 10 characters, so the key straddles the cut.
+  const command = `${'a'.repeat(7950)}sk-test-secret`;
+  const result = await run(scripted(calls(cli(command)), calls(done)).fetchImpl, { apiKey: 'sk-test-secret' });
+  assert.equal(toolResults(result)[0].length, 8000);
+  assert.doesNotMatch(JSON.stringify(result), /sk-t/);
+});
+
+test('oversized or deeply nested tool arguments are malformed, not a crash', async () => {
+  const nested = (depth) => '['.repeat(depth) + ']'.repeat(depth);
+  for (const args of [nested(100000), nested(9000), JSON.stringify({ command: 'x'.repeat(20000) })]) {
+    const result = await run(scripted(calls(call('done', args))).fetchImpl);
+    assert.match(result.error, /malformed tool arguments/);
+    assert.equal(result.transcript[1].toolCalls[0].arguments, args.slice(0, 8000));
+  }
+  const body = `{"choices":[{"message":{"content":${nested(9000)}}}]}`;
+  assert.match((await run(async () => new Response(body))).error, /^bad response: /);
+});
+
 test('an endpoint that is not http or https is never requested', async () => {
   for (const endpoint of ['file:///etc/passwd', 'not a url']) {
     let requests = 0;

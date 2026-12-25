@@ -9,6 +9,9 @@ const NUDGE = 'Use the cli tool, or call done when you are finished.';
 const OUTPUT_LIMIT = 8000;
 const CUT_NOTE = '\n[output cut at 8,000 characters]';
 const BODY_LIMIT = 300;
+const ARGUMENTS_LIMIT = 20000;
+// Real responses nest a few levels; thousands would overflow the stack when the record is copied.
+const DEPTH_LIMIT = 100;
 
 const tool = (name, description, argument) => ({
   type: 'function',
@@ -27,11 +30,23 @@ const parseJson = (text) => {
   }
 };
 
-/** A tool call as the transcript keeps it: parsed arguments, or the raw text when it is not JSON. */
-const transcribed = (call) => {
-  const raw = call?.function?.arguments;
+const nestedBeyond = (value, limit) => value !== null && typeof value === 'object'
+  && (limit === 0 || Object.values(value).some((item) => nestedBeyond(item, limit - 1)));
+
+/** Tool arguments as JSON, or undefined when they are not JSON or too big to keep. */
+const parseArguments = (raw) => {
+  if (typeof raw === 'string' && raw.length > ARGUMENTS_LIMIT) return undefined;
   const parsed = parseJson(raw);
-  return { name: call?.function?.name, arguments: parsed === undefined ? raw : parsed };
+  return nestedBeyond(parsed, DEPTH_LIMIT) ? undefined : parsed;
+};
+
+/** A tool call as the transcript keeps it: parsed arguments, or the raw text when it is not JSON. */
+const transcribed = (call, secrets) => {
+  const raw = call?.function?.arguments;
+  const parsed = parseArguments(raw);
+  // Scrubbed before the cut, so no half of a key survives it.
+  const kept = typeof raw === 'string' ? scrub(raw, secrets).slice(0, OUTPUT_LIMIT) : raw;
+  return { name: call?.function?.name, arguments: parsed === undefined ? kept : parsed };
 };
 
 const webUrl = (endpoint) => {
@@ -45,13 +60,14 @@ const webUrl = (endpoint) => {
 
 const scrub = (text, secrets) => secrets.filter(Boolean).reduce((clean, secret) => clean.replaceAll(secret, '[redacted]'), text);
 
+const cut = (text) => (text.length > OUTPUT_LIMIT ? text.slice(0, OUTPUT_LIMIT - CUT_NOTE.length) + CUT_NOTE : text);
+
 /** Run each line the way a terminal would show it, prompt included. */
 function runCli(device, command) {
-  const shown = command.split('\n').flatMap((line) => {
+  return command.split('\n').flatMap((line) => {
     const prompt = device.prompt;
     return device.execAll(line).map((entry) => [`${prompt}${entry.command}`, entry.output].filter(Boolean).join('\n'));
   }).join('\n');
-  return shown.length > OUTPUT_LIMIT ? shown.slice(0, OUTPUT_LIMIT - CUT_NOTE.length) + CUT_NOTE : shown;
 }
 
 /** One request. Returns `{ message, usage }` or `{ error }`; never throws. */
@@ -79,7 +95,7 @@ async function complete(url, { apiKey, timeoutMs, fetchImpl, secrets }, body) {
   const data = parseJson(text);
   const message = data?.choices?.[0]?.message;
   const toolCalls = message?.tool_calls;
-  if (!message || (toolCalls && !Array.isArray(toolCalls))) return { error: `bad response: ${excerpt}` };
+  if (!message || nestedBeyond(data, DEPTH_LIMIT) || (toolCalls && !Array.isArray(toolCalls))) return { error: `bad response: ${excerpt}` };
   return { message, usage: data.usage };
 }
 
@@ -101,7 +117,11 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const started = Date.now();
   const device = createDevice(WORLDS[ticket.world].config);
   const url = webUrl(endpoint);
-  const secrets = [apiKey, endpoint, endpoint.replace(/\/+$/, ''), url?.host, url?.hostname];
+  // fetch trims header values, so the key that is sent is the key that is scrubbed.
+  const key = String(apiKey ?? '').trim() || null;
+  // A key that is no valid header is quoted back in fetch's error, so its lines count too.
+  const keyLines = key?.split(/[\r\n]+/).map((line) => line.trim()) ?? [];
+  const secrets = [key, ...keyLines, endpoint, endpoint.replace(/\/+$/, ''), url?.host, url?.hostname];
   const messages = [{ role: 'system', content: SYSTEM_PROMPT }];
   const transcript = [];
   const usage = { promptTokens: 0, completionTokens: 0 };
@@ -122,7 +142,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const answer = (call) => {
     const name = call?.function?.name;
     if (name !== 'cli' && name !== 'done') return `error: unknown tool '${name}'. Use cli or done.`;
-    const args = parseJson(call.function.arguments || '{}');
+    const args = parseArguments(call.function.arguments || '{}');
     if (!args || typeof args !== 'object' || (name === 'cli' && typeof args.command !== 'string')) {
       malformed++;
       if (malformed > 1) error = 'malformed tool arguments repeated twice';
@@ -142,7 +162,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       error = 'turn limit reached';
       break;
     }
-    const reply = await complete(`${endpoint.replace(/\/+$/, '')}/chat/completions`, { apiKey, timeoutMs, fetchImpl, secrets },
+    const reply = await complete(`${endpoint.replace(/\/+$/, '')}/chat/completions`, { apiKey: key, timeoutMs, fetchImpl, secrets },
       { model, messages, tools: TOOLS, tool_choice: 'auto', temperature });
     if (reply.error) {
       error = reply.error;
@@ -156,7 +176,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     record(message, {
       role: 'assistant',
       content: message.content ?? null,
-      ...(toolCalls.length && { toolCalls: toolCalls.map(transcribed) }),
+      ...(toolCalls.length && { toolCalls: toolCalls.map((call) => transcribed(call, secrets)) }),
     });
     if (!toolCalls.length) {
       silent++;
@@ -171,7 +191,8 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     silent = 0;
     for (const call of toolCalls) {
       const content = answer(call);
-      record({ role: 'tool', tool_call_id: call?.id, content }, { role: 'tool', name: call?.function?.name, content });
+      record({ role: 'tool', tool_call_id: call?.id, content: cut(content) },
+        { role: 'tool', name: call?.function?.name, content: cut(scrub(content, secrets)) });
     }
   }
 
@@ -187,8 +208,8 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     result: judge(ticket, sessionOf(device)),
     transcript,
   };
-  // A server can echo what it was sent, so the whole record is scrubbed of the key and the URL.
-  const clean = (text) => scrub(text, [apiKey, endpoint]);
+  // A server can echo what it was sent, and a record must never say where it ran.
+  const clean = (text) => scrub(text, secrets);
   const scrubbed = JSON.parse(JSON.stringify(run), (name, value) => {
     if (typeof value === 'string') return clean(value);
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
