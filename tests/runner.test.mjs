@@ -72,6 +72,23 @@ test('plain text twice: one nudge, then no tool calls', async () => {
   assert.ok(result.result.verdict);
 });
 
+test('after cli calls, two replies without a tool call end the session normally', async () => {
+  for (const last of [text('All done.'), text(''), { role: 'assistant', content: null }]) {
+    const model = scripted(calls(cli(ticket.reference.join('\n'))), text('I made the change.'), last);
+    const result = await run(model.fetchImpl);
+    assert.equal(result.error, null);
+    assert.equal(result.result.verdict, 'clean');
+    assert.equal(result.turns, 3);
+  }
+});
+
+test('transcript arguments are an object for valid JSON and the raw string otherwise', async () => {
+  const model = scripted(calls(cli('help'), call('cli', '{nope', 'bad')), calls(done));
+  const [valid, invalid] = (await run(model.fetchImpl)).transcript[1].toolCalls;
+  assert.deepEqual(valid.arguments, { command: 'help' });
+  assert.equal(invalid.arguments, '{nope');
+});
+
 test('never calling done stops at maxTurns', async () => {
   const model = scripted(calls(cli('help')));
   const result = await run(model.fetchImpl, { maxTurns: 3 });
@@ -127,7 +144,15 @@ test('neither endpoint nor key reaches the result, even when the server echoes t
   const echo = `${'y'.repeat(290)} sk-test-secret at ${ENDPOINT} secret-host.example`;
   const failed = await run(async () => new Response(echo, { status: 401 }), options);
   const echoed = await run(scripted(calls(cli(`${ENDPOINT} sk-test-secret`)), calls(done)).fetchImpl, options);
-  for (const result of [failed, echoed]) assert.doesNotMatch(JSON.stringify(result), /secret-host|sk-test|secret/);
+  const keyed = await run(scripted(calls(call('cli', { command: 'help', 'sk-test-secret': ENDPOINT })), calls(done)).fetchImpl, options);
+  for (const result of [failed, echoed, keyed]) assert.doesNotMatch(JSON.stringify(result), /secret-host|sk-test|secret/);
+});
+
+test('a property named model is scrubbed; only the top-level model is kept', async () => {
+  const model = scripted(calls(call('cli', { command: 'help', model: 'sk-test-secret' })), calls(done));
+  const result = await run(model.fetchImpl, { apiKey: 'sk-test-secret', model: 'the-model' });
+  assert.doesNotMatch(JSON.stringify(result), /sk-test-secret/);
+  assert.equal(result.model, 'the-model');
 });
 
 test('an endpoint that is not http or https is never requested', async () => {

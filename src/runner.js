@@ -27,6 +27,13 @@ const parseJson = (text) => {
   }
 };
 
+/** A tool call as the transcript keeps it: parsed arguments, or the raw text when it is not JSON. */
+const transcribed = (call) => {
+  const raw = call?.function?.arguments;
+  const parsed = parseJson(raw);
+  return { name: call?.function?.name, arguments: parsed === undefined ? raw : parsed };
+};
+
 const webUrl = (endpoint) => {
   try {
     const url = new URL(endpoint);
@@ -102,6 +109,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   let silent = 0;
   let malformed = 0;
   let finished = false;
+  let ranCli = false;
   let error = url ? null : 'endpoint must be an http: or https: URL';
 
   const record = (message, entry) => {
@@ -120,7 +128,10 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       if (malformed > 1) error = 'malformed tool arguments repeated twice';
       return `error: the arguments of ${name} are not valid. Send a JSON object such as {"${name === 'cli' ? 'command' : 'summary'}": "…"}.`;
     }
-    if (name === 'cli') return runCli(device, args.command);
+    if (name === 'cli') {
+      ranCli = true;
+      return runCli(device, args.command);
+    }
     finished = true;
     return 'ok';
   };
@@ -145,13 +156,17 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     record(message, {
       role: 'assistant',
       content: message.content ?? null,
-      ...(toolCalls.length && { toolCalls: toolCalls.map((call) => ({ name: call?.function?.name, arguments: call?.function?.arguments })) }),
+      ...(toolCalls.length && { toolCalls: toolCalls.map(transcribed) }),
     });
     if (!toolCalls.length) {
       silent++;
-      if (silent > 1) error = 'no tool calls';
-      else say(NUDGE);
-      continue;
+      if (silent === 1) {
+        say(NUDGE);
+        continue;
+      }
+      // Many models finish in words; what counts is the state they left the firewall in.
+      if (!ranCli) error = 'no tool calls';
+      break;
     }
     silent = 0;
     for (const call of toolCalls) {
@@ -173,7 +188,15 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     transcript,
   };
   // A server can echo what it was sent, so the whole record is scrubbed of the key and the URL.
-  return JSON.parse(JSON.stringify(run), (name, value) => (typeof value === 'string' && name !== 'model' ? scrub(value, [apiKey, endpoint]) : value));
+  const clean = (text) => scrub(text, [apiKey, endpoint]);
+  const scrubbed = JSON.parse(JSON.stringify(run), (name, value) => {
+    if (typeof value === 'string') return clean(value);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    // Parsed tool arguments can carry an echo in a property name too.
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [clean(key), item]));
+  });
+  // The one trusted string: the caller's own model name.
+  return { ...scrubbed, model };
 }
 
 /**
