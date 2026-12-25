@@ -33,19 +33,24 @@ test('flowsOf appends the baseline guards the ticket does not already sample', (
   const flows = flowsOf({ world: 'branch', flows: [own] });
   assert.equal(flows[0], own);
   assert.deepEqual(flows.slice(1), WORLDS.branch.guards.slice(1));
+  assert.ok(flows.some((flow) => flow.protocol === 'udp') && flows.some((flow) => flow.protocol === 'icmp'));
 });
 
-test('every world samples every ordered pair of zones', () => {
+test('every world samples every ordered pair of zones on tcp, udp and ping', () => {
   for (const world of Object.values(WORLDS)) {
     const model = parse(world.config);
     const zones = Object.keys(model.zones);
-    const sampled = new Set(world.guards.map((flow) => {
+    const pairs = zones.flatMap((from) => zones.filter((to) => to !== from).map((to) => `${from} ${to}`));
+    for (const protocol of ['tcp', 'udp', 'icmp']) {
+      const sampled = new Set(world.guards.filter((flow) => flow.protocol === protocol).map((flow) => {
       const { steps } = walk(model, flow);
       const zoneAt = (stage) => /zone ([\w-]+)/.exec(steps.find((step) => step.stage === stage).text)[1];
-      return `${zoneAt('arrives')} ${zoneAt('route')}`;
-    }));
-    const pairs = zones.flatMap((from) => zones.filter((to) => to !== from).map((to) => `${from} ${to}`));
-    assert.deepEqual([...sampled].sort(), pairs.sort(), world.name);
+        return `${zoneAt('arrives')} ${zoneAt('route')}`;
+      }));
+      // The dc base lets all of management into the app tier and dc-04 takes that away, so no udp or ping there holds in both.
+      const wanted = pairs.filter((pair) => !(world.name === 'dc' && protocol !== 'tcp' && pair === 'mgmt app'));
+      assert.deepEqual([...sampled].sort(), wanted.sort(), `${world.name} ${protocol}`);
+    }
   }
 });
 

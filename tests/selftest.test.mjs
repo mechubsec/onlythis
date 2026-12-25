@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { selftest } from '../src/selftest.js';
+import { createDevice } from '../src/device.js';
+import { judge, sessionOf } from '../src/judge.js';
 import { getTicket } from '../src/tickets.js';
 import { WORLDS } from '../src/worlds.js';
 
@@ -102,5 +104,29 @@ test('a broken baseline guard is reported once per world', () => {
     assert.equal(found.filter((problem) => /'unprefixed' must be a guard named 'baseline: /.test(problem)).length, 1);
   } finally {
     WORLDS.branch.guards = guards;
+  }
+});
+
+test('a ticket whose flows are all tcp is reported for open udp and ping', () => {
+  const { guards } = WORLDS.branch;
+  WORLDS.branch.guards = guards.filter((flow) => flow.protocol === 'tcp');
+  try {
+    const found = problemsOf(() => {});
+    assert.match(found, /global udp permit after the reference is clean, not over-open/);
+    assert.match(found, /global ping permit after the reference is clean, not over-open/);
+  } finally {
+    WORLDS.branch.guards = guards;
+  }
+});
+
+test('a global dns or ping permit after a reference is over-open', () => {
+  for (const id of ['branch-01-guest-printer', 'branch-05-block-host', 'dc-05-new-app-server', 'campus-03-phone-ntp', 'campus-04-quarantine-user']) {
+    const ticket = getTicket(id);
+    for (const application of ['junos-dns-udp', 'junos-icmp-ping']) {
+      const device = createDevice(WORLDS[ticket.world].config);
+      const policy = 'set security policies global policy extra';
+      device.execAll([...ticket.reference, 'configure', `${policy} match source-address any destination-address any application ${application}`, `${policy} then permit`, 'commit'].join('\n'));
+      assert.equal(judge(ticket, sessionOf(device)).verdict, 'over-open', `${id} ${application}`);
+    }
   }
 });

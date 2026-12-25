@@ -10,13 +10,20 @@ function replay(ticket, commands) {
   return { failures, result: judge(ticket, sessionOf(device)) };
 }
 
-/** Two ways to open everything; a ticket's flows and guards must notice either one. */
+/** Ways to open everything, or a whole protocol; a ticket's flows and guards must notice each one. */
+const globalPermit = (application) => [
+  `set security policies global policy canary match source-address any destination-address any application ${application}`,
+  'set security policies global policy canary then permit',
+];
 const CANARIES = [
   ['permit-all', ['set security policies default-policy permit-all']],
-  ['global permit', [
-    'set security policies global policy canary match source-address any destination-address any application any',
-    'set security policies global policy canary then permit',
+  ['global permit', globalPermit('any')],
+  ['global udp permit', [
+    'set applications application canary-udp protocol udp',
+    'set applications application canary-udp destination-port 1-65535',
+    ...globalPermit('canary-udp'),
   ]],
+  ['global ping permit', globalPermit('junos-icmp-ping')],
 ];
 
 /** Each baseline guard must be well formed and describe what the base config already does. */

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRANCH_CONFIG } from '../src/worlds/branch.js';
 import { getTicket } from '../src/tickets.js';
+import { formatResult } from '../src/cli/play.js';
 
 const BIN = fileURLToPath(new URL('../bin/onlythis.mjs', import.meta.url));
 const cli = (args, input = '') => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', input });
@@ -87,4 +88,16 @@ test('play runs a session through stdin and prints the result', () => {
   assert.match(stdout, /clean/);
   assert.match(stdout, /100/);
   assert.equal(stderr, '');
+});
+
+test('the terminal result lists the ticket flows, failed baseline guards and a count of the rest', () => {
+  const flow = (name, ok) => ({ name, ok, role: 'guard', want: 'block', got: ok ? 'dropped' : 'through' });
+  const format = (flows) => formatResult({ verdict: 'clean', score: 100, flows, hygiene: [], notes: [], diff: { added: [], removed: [] } });
+  const failed = format([flow('own flow', true), flow('baseline: held', true), flow('baseline: opened', false)]);
+  assert.match(failed, /own flow/);
+  assert.match(failed, /FAIL +baseline: opened/);
+  assert.doesNotMatch(failed, /baseline: held/);
+  assert.match(failed, /^ {2}1 baseline guards held$/m);
+  assert.match(format([flow('baseline: a', true), flow('baseline: b', true)]), /^ {2}all 2 baseline guards held$/m);
+  assert.doesNotMatch(format([flow('own flow', true)]), /baseline/);
 });

@@ -13,13 +13,17 @@ const HYGIENE_MARKS = { true: 'ok', false: 'FAIL', null: 'not checked' };
  * @returns {string} the result as plain text
  */
 export function formatResult({ verdict, score, flows, hygiene, diff, notes }) {
+  const baseline = flows.filter((flow) => flow.name.startsWith('baseline: '));
+  const held = baseline.filter((flow) => flow.ok).length;
+  const listed = flows.filter((flow) => !flow.ok || !flow.name.startsWith('baseline: '));
   const changes = [...diff.removed.map((line) => `- ${line}`), ...diff.added.map((line) => `+ ${line}`)];
   return [
     `Verdict: ${verdict}`,
     `Score: ${score}`,
     '',
     'Flows:',
-    ...flows.map((flow) => `  ${(flow.ok ? 'ok' : 'FAIL').padEnd(6)}${flow.name} (${flow.role}, want ${flow.want}, got ${flow.got})`),
+    ...listed.map((flow) => `  ${(flow.ok ? 'ok' : 'FAIL').padEnd(6)}${flow.name} (${flow.role}, want ${flow.want}, got ${flow.got})`),
+    ...(baseline.length ? [`  ${held === baseline.length ? 'all ' : ''}${held} baseline guards held`] : []),
     '',
     'Hygiene:',
     ...hygiene.map((entry) => `  ${HYGIENE_MARKS[entry.ok]}  ${entry.check}: ${entry.detail}`),
