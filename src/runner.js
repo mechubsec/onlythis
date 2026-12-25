@@ -156,7 +156,9 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const key = String(apiKey ?? '').trim() || null;
   // A key that is no valid header is quoted back in fetch's error, so its lines count too.
   const keyLines = key?.split(/[\r\n]+/).map((line) => line.trim()) ?? [];
-  const address = [key, ...keyLines, endpoint, endpoint.replace(/\/+$/, '')];
+  // The URL as others write it: URL drops a default port, so an echo need not repeat it.
+  const origins = url ? [{ host: `${url.origin}${url.pathname.replace(/\/+$/, '')}` }, { host: url.origin }] : [];
+  const address = [key, ...keyLines, endpoint, endpoint.replace(/\/+$/, ''), ...origins];
   // Errors quote the network, so they lose every form of the host.
   const errorSecrets = [...address, url && { host: url.host }, url && { host: url.hostname }];
   // The record keeps a bare hostname: a short one is also an ordinary word, such as dc.

@@ -199,6 +199,16 @@ test('a default port that the endpoint writes out is scrubbed with its host', as
   assert.doesNotMatch(JSON.stringify(result), /:443/);
 });
 
+test('a default port written in the endpoint does not leave the URL without it behind', async () => {
+  const echo = 'at http://Secret-Host.example/v1 or http://secret-host.example';
+  for (const endpoint of ['http://secret-host.example:80/v1/', 'https://secret-host.example:443/v1']) {
+    const said = endpoint.startsWith('https') ? echo.replaceAll('http:', 'https:') : echo;
+    const answered = await run(scripted(text(said)).fetchImpl, { endpoint });
+    const failed = await run(async () => new Response(said, { status: 500 }), { endpoint });
+    for (const result of [answered, failed]) assert.doesNotMatch(JSON.stringify(result), /secret-host/i);
+  }
+});
+
 test('error text loses the hostname in any letter case', async () => {
   const result = await run(async () => new Response('proxy Secret-Host.EXAMPLE refused', { status: 502 }));
   assert.equal(result.error, 'HTTP 502: proxy [redacted] refused');

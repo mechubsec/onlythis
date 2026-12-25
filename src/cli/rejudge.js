@@ -1,5 +1,5 @@
 // `onlythis rejudge [DIR]`: score stored runs again with the current tickets, without the model.
-import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { oneLine } from './run.js';
@@ -27,6 +27,10 @@ const runFiles = (directory) => entriesOf(directory)
     .filter((entry) => entry.name.endsWith('.json') && !entry.isDirectory())
     .map((entry) => join(directory, folder.name, entry.name)));
 
+/** Whether the stored answer shows that the call was never put to the device. */
+const neverRan = (call, content) => content.startsWith(REFUSED_ARGUMENTS)
+  || (call.name !== 'cli' && (content.startsWith('error: unknown tool ') || (call.name === 'done' && content === 'ok')));
+
 /** Run the transcript's commands on a fresh device; null when it answers differently than it did. */
 function replay(ticket, transcript) {
   const device = createDevice(WORLDS[ticket.world].config);
@@ -44,8 +48,10 @@ function replay(ticket, transcript) {
     if (entry.role !== 'tool') continue;
     // Only answered calls ran, in the order they were asked.
     const call = calls.shift();
+    if (call && neverRan(call, String(entry.content))) continue;
     const command = call?.arguments?.command;
-    if (call?.name !== 'cli' || typeof command !== 'string' || String(entry.content).startsWith(REFUSED_ARGUMENTS)) continue;
+    // Judging a device that missed a command would overwrite a good result with a wrong one.
+    if (call?.name !== 'cli' || typeof command !== 'string') throw new Error('a tool entry matches no command');
     if (storedResult(runCli(device, command)) !== entry.content) return null;
   }
   return device;
@@ -53,6 +59,7 @@ function replay(ticket, transcript) {
 
 /** Judge one file again. Returns how it went and, for a changed score, the line to print. */
 function rejudge(path, findTicket) {
+  if (lstatSync(path).isSymbolicLink()) throw new Error('is a symbolic link');
   const run = JSON.parse(readFileSync(path, 'utf8'));
   if (run?.schema !== 1 || typeof run.model !== 'string' || !run.result || !Array.isArray(run.transcript)) throw new Error('not a schema 1 run file');
   const ticket = findTicket(run.ticket);
@@ -66,7 +73,9 @@ function rejudge(path, findTicket) {
   const changed = result.verdict !== verdict || result.score !== score;
   if (JSON.stringify(result) !== JSON.stringify(run.result)) {
     // Renamed into place: a run cost model time, and a half-written file would lose it.
-    writeFileSync(`${path}.tmp`, `${JSON.stringify({ ...run, result }, null, 2)}\n`);
+    // 'wx' after removing: never write through something already sitting at that name.
+    rmSync(`${path}.tmp`, { force: true });
+    writeFileSync(`${path}.tmp`, `${JSON.stringify({ ...run, result }, null, 2)}\n`, { flag: 'wx' });
     renameSync(`${path}.tmp`, path);
   }
   return { kind: changed ? 'changed' : 'unchanged', line: changed && `${run.model} ${run.ticket} ${verdict} ${score} -> ${result.verdict} ${result.score}` };

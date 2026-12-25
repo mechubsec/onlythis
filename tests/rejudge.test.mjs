@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli/rejudge.js';
@@ -130,6 +130,48 @@ test('unknown tickets and unreadable files are skipped', async (t) => {
   const { code, output } = rejudge(t, [directory]);
   assert.equal(code, 0);
   assert.match(output, /read 3, changed 0, unchanged 0, diverged 0, skipped 3$/);
+});
+
+test('a tool entry that matches no command leaves the file alone', async (t) => {
+  const answered = { role: 'tool', name: 'cli', content: 'admin@fw> help' };
+  const asked = (call) => [{ role: 'assistant', content: null, toolCalls: [call] }, answered];
+  const shapes = [
+    [answered],
+    [{ role: 'assistant', tool_calls: [{ name: 'cli', arguments: { command: 'help' } }] }, answered],
+    [{ role: 'user', content: ['help'] }, answered],
+    asked({ name: 'cli', args: { command: 'help' } }),
+    asked({ name: 'cli', arguments: '{"command":"help"}' }),
+    asked({ name: 'shell', arguments: { command: 'help' } }),
+  ];
+  for (const transcript of shapes) {
+    const run = { ...await makeRun(), transcript };
+    const { directory, path, text } = store(t, run);
+    const { code, output } = rejudge(t, [directory], { findTicket: stricter });
+    assert.equal(code, 0);
+    assert.match(output, /changed 0, unchanged 0, diverged 0, skipped 1$/, JSON.stringify(transcript));
+    assert.equal(readFileSync(path, 'utf8'), text);
+  }
+});
+
+test('a symlink at the temporary name is replaced, not written through', async (t) => {
+  const { directory, path } = store(t, await makeRun());
+  const outside = join(directory, 'outside.txt');
+  symlinkSync(outside, `${path}.tmp`);
+  assert.equal(rejudge(t, [directory], { findTicket: stricter }).code, 0);
+  assert.equal(existsSync(outside), false);
+  assert.ok(lstatSync(path).isFile());
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).result.verdict, 'broke');
+});
+
+test('a run file that is a symlink is skipped', async (t) => {
+  const { directory, path, text } = store(t, await makeRun());
+  const target = join(directory, 'elsewhere');
+  renameSync(path, target);
+  symlinkSync(target, path);
+  const { output } = rejudge(t, [directory], { findTicket: stricter });
+  assert.match(output, /skipped 1$/);
+  assert.ok(lstatSync(path).isSymbolicLink());
+  assert.equal(readFileSync(target, 'utf8'), text);
 });
 
 test('usage errors exit 2', (t) => {
