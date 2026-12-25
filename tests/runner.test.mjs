@@ -358,6 +358,22 @@ test('run: long model names get folders of 80 characters that do not collide', a
   for (const folder of folders) assert.match(folder, /^m{71}-[0-9a-f]{8}$/);
 });
 
+test('run: a folder that holds another model\'s run is refused before any request', async (t) => {
+  const out = temporary(t);
+  const base = ['--endpoint', ENDPOINT, '--tickets', ticket.id, '--out', out];
+  assert.equal((await command(t, [...base, '--model', 'org/model'], scripted(calls(done)).fetchImpl)).code, 0);
+  const file = join(out, 'org-model', `${ticket.id}.json`);
+  const before = readFileSync(file, 'utf8');
+  const other = scripted(calls(done));
+  const { code, output } = await command(t, [...base, '--model', 'org-model'], other.fetchImpl);
+  assert.equal(code, 2);
+  assert.match(output, /holds a run of another model, org\/model; choose another --out/);
+  assert.equal(other.requests.length, 0);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  // The same model may run its ticket again.
+  assert.equal((await command(t, [...base, '--model', 'org/model'], scripted(calls(done)).fetchImpl)).code, 0);
+});
+
 test('run: writes one file per ticket under the model slug and prints a tally', async (t) => {
   const out = temporary(t);
   process.env.ONLYTHIS_TEST_KEY = 'sk-test-secret';

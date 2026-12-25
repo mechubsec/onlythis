@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runTicket, webUrl } from '../runner.js';
@@ -16,6 +16,15 @@ const slug = (model) => {
   if (name.length <= 80) return name;
   // The hash keeps apart names that only differ past the cut.
   return `${name.slice(0, 71)}-${createHash('sha256').update(model).digest('hex').slice(0, 8)}`;
+};
+
+/** The model a stored run belongs to; undefined when there is no readable run. */
+const storedModel = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')).model;
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -62,6 +71,11 @@ export async function main(argv, { fetchImpl } = {}) {
   if (apiKey === undefined || apiKey === '') return usage('the environment variable named by --api-key-env is not set');
 
   const directory = join(out, slug(model));
+  // Two model names can share a folder name; one model's runs must not replace another's.
+  for (const id of ids) {
+    const holder = storedModel(join(directory, `${id}.json`));
+    if (holder !== undefined && holder !== model) return usage(`${directory} holds a run of another model, ${oneLine(String(holder))}; choose another --out`);
+  }
   mkdirSync(directory, { recursive: true });
   const tally = {};
   for (const id of ids) {
