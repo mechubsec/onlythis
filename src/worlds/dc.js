@@ -104,3 +104,30 @@ set security policies from-zone db to-zone mgmt policy db-backup then log sessio
 
 /** What a person needs to know about this network before reading its config. */
 export const DC_SUMMARY = 'A data-centre edge firewall. Zones: untrust (internet, 203.0.113.0/24), dmz (web tier, 10.20.10.0/24), app (app tier, 10.20.20.0/24), db (database tier, 10.20.30.0/24) and mgmt (management, 10.20.99.0/24). Web server web1 is published at 203.0.113.10 on 443. Traffic flows web to app to database, and two zone pairs end in an explicit deny that logs. The jump host is 10.20.99.10, the monitoring host 10.20.99.20 and the backup server 10.20.99.30.';
+
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+export const DC_GUARDS = [
+  guard('block', 'internet host to web1 on ssh', '192.0.2.66', '10.20.10.11', 22),
+  guard('block', 'internet host to app1 on ssh', '192.0.2.66', '10.20.20.21', 22),
+  guard('block', 'internet host to the database on 5432', '192.0.2.66', '10.20.30.31', 5432),
+  guard('block', 'internet host to the jump host on ssh', '192.0.2.66', '10.20.99.10', 22),
+  guard('block', 'web1 to an internet host on 443', '10.20.10.11', '192.0.2.66', 443),
+  guard('block', 'web-tier host to an app-tier host on ssh', '10.20.10.200', '10.20.20.200', 22),
+  guard('block', 'web1 to the database on 5432', '10.20.10.11', '10.20.30.31', 5432),
+  guard('block', 'web1 to the jump host on ssh', '10.20.10.11', '10.20.99.10', 22),
+  guard('block', 'app-tier host to an internet host on 443', '10.20.20.200', '192.0.2.66', 443),
+  guard('block', 'app1 to web1 on ssh', '10.20.20.21', '10.20.10.11', 22),
+  guard('block', 'app-tier host to a database-tier host on ssh', '10.20.20.200', '10.20.30.200', 22),
+  guard('block', 'app1 to the jump host on ssh', '10.20.20.21', '10.20.99.10', 22),
+  guard('block', 'database to an internet host on 443', '10.20.30.31', '192.0.2.66', 443),
+  guard('block', 'database to web1 on ssh', '10.20.30.31', '10.20.10.11', 22),
+  guard('block', 'database to app1 on ssh', '10.20.30.31', '10.20.20.21', 22),
+  guard('block', 'database to the jump host on ssh', '10.20.30.31', '10.20.99.10', 22),
+  guard('block', 'monitoring host to an internet host on 443', '10.20.99.20', '192.0.2.66', 443),
+  guard('block', 'unlisted management host to web1 on ssh', '10.20.99.200', '10.20.10.11', 22),
+  // Base lets all of management into the app tier: this pair has nothing blocked to sample.
+  guard('allow', 'monitoring host to app1 metrics on 9100', '10.20.99.20', '10.20.20.21', 9100),
+  guard('block', 'unlisted management host to the database on 5432', '10.20.99.200', '10.20.30.31', 5432),
+];

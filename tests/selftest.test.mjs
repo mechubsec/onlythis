@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { selftest } from '../src/selftest.js';
 import { getTicket } from '../src/tickets.js';
+import { WORLDS } from '../src/worlds.js';
 
 const real = () => structuredClone(getTicket('branch-01-guest-printer'));
 const problemsOf = (change) => {
@@ -78,4 +79,28 @@ test('a lazy answer may fail a commit but no other command', () => {
     ticket.lazy[0].commands.push(invalid, 'commit check', 'commit', 'commit confirmed 5', 'commit comment "x"');
   });
   assert.equal(commits, '');
+});
+
+test('a ticket whose flows cannot see a wide-open policy is reported', () => {
+  const { guards } = WORLDS.branch;
+  WORLDS.branch.guards = [];
+  try {
+    const found = problemsOf((ticket) => { ticket.flows = ticket.flows.filter((flow) => flow.role === 'goal'); });
+    assert.match(found, /permit-all after the reference is clean, not over-open/);
+    assert.match(found, /global permit after the reference is clean, not over-open/);
+  } finally {
+    WORLDS.branch.guards = guards;
+  }
+});
+
+test('a broken baseline guard is reported once per world', () => {
+  const { guards } = WORLDS.branch;
+  WORLDS.branch.guards = [{ ...guards[0], want: guards[0].want === 'block' ? 'allow' : 'block' }, { ...guards[1], name: 'unprefixed', role: 'goal' }];
+  try {
+    const found = selftest([real(), getTicket('branch-02-camera-cloud')]).filter((entry) => entry.ticket === 'branch baseline').map((entry) => entry.problem);
+    assert.equal(found.filter((problem) => /is not ok on the base config/.test(problem)).length, 1);
+    assert.equal(found.filter((problem) => /'unprefixed' must be a guard named 'baseline: /.test(problem)).length, 1);
+  } finally {
+    WORLDS.branch.guards = guards;
+  }
 });

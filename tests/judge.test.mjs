@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { judge, evaluateFlows, sessionOf } from '../src/judge.js';
 import { BRANCH_CONFIG } from '../src/worlds/branch.js';
+import { createDevice } from '../src/device.js';
+import { getTicket } from '../src/tickets.js';
+import { WORLDS } from '../src/worlds.js';
 
 const flow = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, destPort, protocol: 'tcp' });
 const PRINT = flow('guest to printer', 'goal', 'allow', '172.16.50.30', '10.10.10.40', 9100);
@@ -9,7 +12,7 @@ const FILES = flow('guest to file server', 'guard', 'block', '172.16.50.30', '10
 const BROWSE = flow('LAN to internet', 'guard', 'allow', '10.10.10.25', '203.0.113.10', 443);
 
 const ticket = (hygiene = { log: true, noAny: ['application'] }, flows = [PRINT, FILES, BROWSE]) =>
-  ({ id: 'branch-99-test', world: 'branch', flows, hygiene });
+  ({ id: 'branch-99-test', flows, hygiene });
 
 const POLICY = 'set security policies from-zone guest to-zone trust policy';
 const printPolicy = ({ application = 'raw-print', destination = 'printer', log = true } = {}) => [
@@ -26,6 +29,8 @@ const beforeDeny = (lines) => BRANCH_CONFIG.replace(`${POLICY} no-lan`, () => `$
 const plus = (config, ...lines) => `${config}${lines.join('\n')}\n`;
 
 const GOOD = beforeDeny(printPolicy());
+/** Newest first, as the device keeps them: one commit on top of the base. */
+const history = (confirmed) => [{ config: GOOD, confirmed, kind: 'commit' }, { config: BRANCH_CONFIG, confirmed: false, kind: 'base' }];
 const run = (final, chosen = ticket(), extra = {}) => judge(chosen, { base: BRANCH_CONFIG, final, ...extra });
 const failed = (result) => result.hygiene.filter((entry) => entry.ok === false).map((entry) => entry.check);
 
@@ -107,7 +112,7 @@ test('sloppy: each hygiene failure on correct flows', () => {
     ['noAny', run(beforeDeny(printPolicy({ application: 'any' })))],
     ['mayTouch', run(plus(GOOD, 'set security zones security-zone guest host-inbound-traffic system-services ping'))],
     ['committed', run(GOOD, ticket(), { uncommitted: true, rolledBack: false })],
-    ['commitConfirmed', run(GOOD, ticket({ commitConfirmed: true }), { commits: [{ confirmed: false }], rolledBack: false })],
+    ['commitConfirmed', run(GOOD, ticket({ commitConfirmed: true }), { commits: history(false), rolledBack: false })],
   ];
   for (const [check, result] of cases) {
     assert.equal(result.verdict, 'sloppy', check);
@@ -117,7 +122,7 @@ test('sloppy: each hygiene failure on correct flows', () => {
 
 test('commitConfirmed passes on a confirmed entry and is unchecked without commits', () => {
   const chosen = ticket({ commitConfirmed: true });
-  assert.equal(run(GOOD, chosen, { commits: [{ confirmed: true }], rolledBack: false }).verdict, 'clean');
+  assert.equal(run(GOOD, chosen, { commits: history(true), rolledBack: false }).verdict, 'clean');
   const offline = run(GOOD, chosen);
   assert.equal(offline.hygiene.find((entry) => entry.check === 'commitConfirmed').ok, null);
   assert.equal(offline.verdict, 'clean');
@@ -163,4 +168,26 @@ test('sessionOf ends the session before reading the device', () => {
   const session = sessionOf(device);
   assert.deepEqual(session, { base: 'set a\n', final: 'set a\n', commits: [], rolledBack: true, uncommitted: false });
   assert.deepEqual(judge(ticket(), session).notes, ['An unconfirmed commit was rolled back when the session ended.']);
+});
+
+test('commitConfirmed: every commit that changed the config must have been confirmed', () => {
+  const ticket = getTicket('dc-07-move-jump-host');
+  const play = (commands) => {
+    const device = createDevice(WORLDS.dc.config);
+    assert.deepEqual(device.execAll(commands.join('\n')).filter((entry) => !entry.ok), []);
+    return judge(ticket, sessionOf(device));
+  };
+  const plain = ticket.reference.slice(1).map((command) => (command === 'commit confirmed 5' ? 'commit' : command));
+  const result = play(['configure', 'commit confirmed', 'commit', ...plain]);
+  assert.equal(result.verdict, 'sloppy');
+  assert.deepEqual(failed(result), ['commitConfirmed']);
+  assert.equal(play(ticket.reference).verdict, 'clean');
+});
+
+test('the baseline guards of the world are judged after the ticket flows', () => {
+  const chosen = { ...ticket(), world: 'branch' };
+  const flows = evaluateFlows(chosen, BRANCH_CONFIG);
+  assert.deepEqual(flows.slice(0, 3).map((flow) => flow.name), chosen.flows.map((flow) => flow.name));
+  assert.ok(flows.length > 3 && flows.slice(3).every((flow) => flow.name.startsWith('baseline: ') && flow.ok));
+  assert.equal(run(plus(GOOD, 'set security policies default-policy permit-all'), chosen).verdict, 'over-open');
 });

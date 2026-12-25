@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { formatResult } from './play.js';
-import { createDevice } from '../device.js';
+import { createDevice, checkConfig } from '../device.js';
 import { judge } from '../judge.js';
 import { getTicket } from '../tickets.js';
 import { WORLDS } from '../worlds.js';
@@ -33,7 +33,10 @@ export function main(argv) {
   } catch (error) {
     return usage(`${values.config} must be in set form, as "show configuration | display set" prints it. ${error.message}`);
   }
-  const result = judge(ticket, { base: createDevice(WORLDS[ticket.world].config).active, final });
+  const base = createDevice(WORLDS[ticket.world].config).active;
+  const errors = checkConfig(final, base);
+  if (errors.length) return usage(`${values.config} would not commit:\n${errors.join('\n')}`);
+  const result = judge(ticket, { base, final });
   console.log(formatResult(result));
   return result.verdict === 'clean' ? 0 : 1;
 }

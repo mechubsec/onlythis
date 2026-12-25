@@ -1,7 +1,7 @@
 import { parse, statementsOf } from '../vendor/packetwalk/junos.js';
 import { walk } from '../vendor/packetwalk/walk.js';
 import { diffConfig } from './diff.js';
-import { DEFAULT_MAY_TOUCH } from './tickets.js';
+import { DEFAULT_MAY_TOUCH, flowsOf } from './tickets.js';
 
 const ADDRESS_WILDCARDS = ['any', 'any-ipv4', 'any-ipv6'];
 const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session ended.';
@@ -10,7 +10,7 @@ const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session en
 function walkFlows(ticket, configText) {
   const model = parse(configText);
   const configLines = configText.split('\n');
-  return ticket.flows.map((flow) => {
+  return flowsOf(ticket).map((flow) => {
     const result = walk(model, flow);
     const arrived = result.verdict === 'through' || result.verdict === 'host';
     const step = result.steps.find((candidate) => (arrived ? candidate.stage === 'policy' : candidate.state === 'stop' || candidate.state === 'unknown'));
@@ -89,8 +89,10 @@ function hygieneOf(ticket, session, diff, walked) {
     }
   }
   if (commitConfirmed) {
-    const used = session.commits ? session.rolledBack !== true && session.commits.some((commit) => commit.confirmed === true) : null;
-    const detail = { true: 'A commit confirmed was made and kept.', false: 'No commit confirmed was made and kept.', null: 'No session data to check.' }[used];
+    // Newest first. A commit that only confirms repeats the config, so it need not be confirmed itself.
+    const changes = session.commits?.filter((commit, i) => commit.kind === 'commit' && commit.config !== session.commits[i + 1]?.config);
+    const used = changes ? session.rolledBack !== true && changes.length > 0 && changes.every((commit) => commit.confirmed === true) : null;
+    const detail = { true: 'Every change was made with commit confirmed and kept.', false: 'No change was made and kept with commit confirmed, or one was made without it.', null: 'No session data to check.' }[used];
     entries.push(check('commitConfirmed', used, detail));
   }
   return entries;

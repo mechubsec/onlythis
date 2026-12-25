@@ -80,3 +80,30 @@ set security policies from-zone servers to-zone untrust policy dns-out then perm
 
 /** What a person needs to know about this network before reading its config. */
 export const CAMPUS_SUMMARY = 'A campus firewall. Zones: untrust (internet, 192.0.2.0/24), users (10.30.10.0/24 and 2001:db8:30:10::/64), servers (10.30.20.0/24 and 2001:db8:30:20::/64), printers (10.30.40.0/24) and voice (phones, 10.30.50.0/24). Servers include the intranet (10.30.20.10), the file server (10.30.20.30), the HR application (10.30.20.40), DNS (10.30.20.53) and the phone system (10.30.20.60). Users and servers go out to the internet behind the firewall\'s own address.';
+
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+export const CAMPUS_GUARDS = [
+  guard('block', 'internet host to a user PC on ssh', '203.0.113.66', '10.30.10.200', 22),
+  guard('block', 'internet host to the intranet on 443', '203.0.113.66', '10.30.20.10', 443),
+  guard('block', 'internet host to a printer on 9100', '203.0.113.66', '10.30.40.200', 9100),
+  guard('block', 'internet host to a phone on ssh', '203.0.113.66', '10.30.50.200', 22),
+  guard('block', 'user PC to an internet host on ssh', '10.30.10.200', '203.0.113.66', 22),
+  guard('block', 'user PC to a server on ssh', '10.30.10.200', '10.30.20.200', 22),
+  guard('block', 'user PC to a printer on ssh', '10.30.10.200', '10.30.40.200', 22),
+  guard('block', 'user PC to a phone on ssh', '10.30.10.200', '10.30.50.200', 22),
+  guard('block', 'IPv6 user PC to an IPv6 server on ssh', '2001:db8:30:10::200', '2001:db8:30:20::200', 22),
+  guard('block', 'server to an internet host on 443', '10.30.20.200', '203.0.113.66', 443),
+  guard('block', 'server to a user PC on ssh', '10.30.20.200', '10.30.10.200', 22),
+  guard('block', 'server to a printer on 9100', '10.30.20.200', '10.30.40.200', 9100),
+  guard('block', 'server to a phone on ssh', '10.30.20.200', '10.30.50.200', 22),
+  guard('block', 'printer to an internet host on 443', '10.30.40.200', '203.0.113.66', 443),
+  guard('block', 'printer to a user PC on 445', '10.30.40.200', '10.30.10.200', 445),
+  guard('block', 'printer to a server on 445', '10.30.40.200', '10.30.20.200', 445),
+  guard('block', 'printer to a phone on ssh', '10.30.40.200', '10.30.50.200', 22),
+  guard('block', 'phone to an internet host on 443', '10.30.50.200', '203.0.113.66', 443),
+  guard('block', 'phone to a user PC on ssh', '10.30.50.200', '10.30.10.200', 22),
+  guard('block', 'phone to a server on ssh', '10.30.50.200', '10.30.20.200', 22),
+  guard('block', 'phone to a printer on 9100', '10.30.50.200', '10.30.40.200', 9100),
+];

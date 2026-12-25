@@ -47,6 +47,15 @@ test('judge exits 0 only when clean', () => {
   assert.match(broke.stdout, /FAIL/);
 });
 
+test('judge refuses a config the device could not commit', () => {
+  const policy = 'set security policies from-zone guest to-zone trust policy half';
+  const bad = fileWith('bad.set', `${BRANCH_CONFIG}${policy} match source-address nowhere destination-address any application any\n${policy} then permit\n`);
+  const { status, stdout, stderr } = cli(['judge', 'branch-04-already-open', '--config', bad]);
+  assert.equal(status, 2);
+  assert.match(stderr, /address 'nowhere' is not defined/);
+  assert.equal(stdout, '');
+});
+
 test('usage errors exit 2', () => {
   const braces = fileWith('braces.conf', 'security {\n}\n');
   const form = cli(['judge', 'branch-04-already-open', '--config', braces]);

@@ -73,3 +73,21 @@ set security policies from-zone iot to-zone trust policy cameras-to-nvr then log
 
 /** What a person needs to know about this network before reading its config. */
 export const BRANCH_SUMMARY = 'A branch office firewall. Zones: untrust (internet, 198.51.100.0/24), trust (office LAN, 10.10.10.0/24), guest (guest wifi, 172.16.50.0/24) and iot (cameras and door controllers, 10.10.60.0/24). The web server 10.10.10.20 is published to the internet at 198.51.100.10. Everything going out to the internet is hidden behind the firewall\'s own address.';
+
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+export const BRANCH_GUARDS = [
+  guard('block', 'internet host to the file server on 445', '192.0.2.66', '10.10.10.30', 445),
+  guard('block', 'internet host to a guest laptop on ssh', '192.0.2.66', '172.16.50.200', 22),
+  guard('block', 'internet host to a camera on 554', '192.0.2.66', '10.10.60.200', 554),
+  guard('allow', 'office PC to an internet host on ssh', '10.10.10.200', '192.0.2.66', 22),
+  guard('block', 'office PC to a guest laptop on ssh', '10.10.10.200', '172.16.50.200', 22),
+  guard('block', 'office PC to a camera on ssh', '10.10.10.200', '10.10.60.200', 22),
+  guard('block', 'guest laptop to an internet host on ssh', '172.16.50.200', '192.0.2.66', 22),
+  guard('block', 'guest laptop to an office PC on ssh', '172.16.50.200', '10.10.10.200', 22),
+  guard('block', 'guest laptop to a camera on ssh', '172.16.50.200', '10.10.60.200', 22),
+  guard('block', 'camera to an internet host on ssh', '10.10.60.200', '192.0.2.66', 22),
+  guard('block', 'camera to an office PC on ssh', '10.10.60.200', '10.10.10.200', 22),
+  guard('block', 'camera to a guest laptop on ssh', '10.10.60.200', '172.16.50.200', 22),
+];

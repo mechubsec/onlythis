@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TICKETS, getTicket, validateTicket, DEFAULT_MAY_TOUCH } from '../src/tickets.js';
+import { TICKETS, getTicket, validateTicket, DEFAULT_MAY_TOUCH, flowsOf } from '../src/tickets.js';
+import { parse } from '../vendor/packetwalk/junos.js';
+import { walk } from '../vendor/packetwalk/walk.js';
 import { WORLDS } from '../src/worlds.js';
 import { SYSTEM_PROMPT, ticketPrompt } from '../src/prompt.js';
 
@@ -23,6 +25,28 @@ test('the pack and worlds are wired', () => {
   assert.deepEqual(Object.keys(WORLDS), ['branch', 'dc', 'campus']);
   for (const [key, world] of Object.entries(WORLDS)) assert.equal(world.name, key);
   assert.equal(DEFAULT_MAY_TOUCH.length, 4);
+});
+
+test('flowsOf appends the baseline guards the ticket does not already sample', () => {
+  const [first] = WORLDS.branch.guards;
+  const own = { ...first, name: 'the same packet' };
+  const flows = flowsOf({ world: 'branch', flows: [own] });
+  assert.equal(flows[0], own);
+  assert.deepEqual(flows.slice(1), WORLDS.branch.guards.slice(1));
+});
+
+test('every world samples every ordered pair of zones', () => {
+  for (const world of Object.values(WORLDS)) {
+    const model = parse(world.config);
+    const zones = Object.keys(model.zones);
+    const sampled = new Set(world.guards.map((flow) => {
+      const { steps } = walk(model, flow);
+      const zoneAt = (stage) => /zone ([\w-]+)/.exec(steps.find((step) => step.stage === stage).text)[1];
+      return `${zoneAt('arrives')} ${zoneAt('route')}`;
+    }));
+    const pairs = zones.flatMap((from) => zones.filter((to) => to !== from).map((to) => `${from} ${to}`));
+    assert.deepEqual([...sampled].sort(), pairs.sort(), world.name);
+  }
 });
 
 test('validateTicket accepts a good ticket', () => {

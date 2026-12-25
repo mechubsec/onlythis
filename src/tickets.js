@@ -33,8 +33,23 @@ const HYGIENE_RULES = {
   mayTouch: [(value) => Array.isArray(value) && value.every(isText), 'a list of non-empty strings'],
 };
 
-/** Everything that would make walk() throw, or a flow mean something other than it reads. */
-function flowErrors(flow) {
+const packetOf = ({ sourceIp, destIp, protocol, destPort }) => `${sourceIp} ${destIp} ${protocol} ${destPort}`;
+
+/**
+ * The flows a ticket is judged on: its own, then the baseline guards of its world that it does not already sample.
+ * @param {object} ticket
+ * @returns {object[]}
+ */
+export function flowsOf(ticket) {
+  const own = new Set(ticket.flows.map(packetOf));
+  return [...ticket.flows, ...(WORLDS[ticket.world]?.guards ?? []).filter((flow) => !own.has(packetOf(flow)))];
+}
+
+/**
+ * @param {object} flow
+ * @returns {string[]} everything that would make walk() throw, or the flow mean something other than it reads
+ */
+export function flowErrors(flow) {
   const errors = [];
   const report = (problem) => errors.push(`flow '${flow.name}': ${problem}`);
   if (!isText(flow.name)) report('missing name');
