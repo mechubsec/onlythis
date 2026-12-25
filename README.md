@@ -130,7 +130,8 @@ data-centre edge, a campus), plus the facts the judge needs:
 - **Goal flows** are packets the change must let through, or must stop.
 - **Guard flows** are packets whose fate must not change: the file server next to
   the printer, the neighbouring port, traffic that already worked. Each network
-  also has baseline guards across every pair of zones, which every ticket inherits.
+  also has baseline guards (TCP, UDP and ping between every pair of zones), which
+  every ticket inherits.
 - **Hygiene** is the standards the request states: log the new rule, no `any`,
   use `commit confirmed`, touch only this part of the config, or change nothing
   because the access already exists.
@@ -138,8 +139,9 @@ data-centre edge, a campus), plus the facts the judge needs:
 - **Lazy answers**: the plausible wrong fixes, each with the verdict it must get.
 
 `selftest` replays every reference and lazy answer and fails if any gets a different
-verdict. It also adds `default-policy permit-all` to every reference answer and
-fails unless the judge calls that over-open.
+verdict. It also replays every reference answer followed by four wide-open changes
+(`default-policy permit-all`, a global any-permit, all UDP, ping) and fails unless
+the judge calls each one over-open.
 
 To add a ticket, add an object to `src/tickets/<network>.js` (copy a neighbour),
 then run `node bin/onlythis.mjs selftest` and `node build.mjs`. A request must state
@@ -169,6 +171,9 @@ vendored unchanged in `vendor/packetwalk`.
 
 ## Not built
 
+- Guards chosen from the change itself. Today's guards are what each ticket lists,
+  plus one TCP port, one UDP port and ping between every pair of zones. A change
+  that opens some other port everywhere can still score clean.
 - A hosted leaderboard. The report is a file you build and share yourself.
 - An MCP front end, so an agent could reach the device through its own tools.
 - Repeated runs and a variance estimate.
