@@ -1,0 +1,42 @@
+#!/usr/bin/env node
+import { existsSync } from 'node:fs';
+
+const USAGE = `usage: onlythis <command> [options]
+
+  list                              the tickets
+  show <ticket>                     the ticket and its base config
+  play <ticket>                     work a ticket on the simulated device
+  judge <ticket> --config FILE      judge a config file as the final state
+  selftest                          check the ticket pack
+  run --endpoint URL --model NAME   run tickets against a model
+      [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--out DIR]
+  report [DIR] [-o FILE]            build the report page from run files`;
+const COMMANDS = ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report'];
+
+/** Route to src/cli/<command>.js and return the exit code. */
+async function dispatch([command, ...argv]) {
+  if (command === undefined || command === 'help') {
+    console.log(USAGE);
+    return 0;
+  }
+  // The name becomes a file path, so only known names get that far.
+  if (!COMMANDS.includes(command)) {
+    console.error(`onlythis: unknown command '${command}'\n\n${USAGE}`);
+    return 2;
+  }
+  const module = new URL(`../src/cli/${command}.js`, import.meta.url);
+  if (!existsSync(module)) {
+    console.error(`onlythis: '${command}' is not built yet`);
+    return 2;
+  }
+  const { main } = await import(module);
+  try {
+    return await main(argv);
+  } catch (error) {
+    if (!error.code?.startsWith('ERR_PARSE_ARGS')) throw error;
+    console.error(`onlythis: ${error.message}`);
+    return 2;
+  }
+}
+
+process.exitCode = await dispatch(process.argv.slice(2));
