@@ -57,3 +57,25 @@ test('schema errors, duplicate ids, wrong prefixes and missing lazy answers are 
 test('an exception becomes a reported problem instead of a throw', () => {
   assert.match(problemsOf((ticket) => { ticket.flows = [null]; }), /^branch-01-guest-printer: .*null/);
 });
+
+test('a ticket that throws keeps its problems and does not hide the next ticket', () => {
+  const throwing = real();
+  throwing.lazy[0].verdict = 'sloppy';
+  throwing.lazy.push({ name: 'explodes', commands: [Symbol('boom')], verdict: 'broke' });
+  const ordinary = structuredClone(getTicket('branch-04-already-open'));
+  ordinary.reference = ['bogus'];
+  const found = selftest([throwing, ordinary]).map((entry) => `${entry.ticket}: ${entry.problem}`).join('\n');
+  assert.match(found, /branch-01-guest-printer: lazy answer 'appended-after-deny' is broke, declared sloppy/);
+  assert.match(found, /branch-01-guest-printer: .*Symbol/);
+  assert.match(found, /branch-04-already-open: reference command failed: bogus/);
+});
+
+test('a lazy answer may fail a commit but no other command', () => {
+  const typo = problemsOf((ticket) => { ticket.lazy[0].commands.unshift('configure', 'sett security'); });
+  assert.match(typo, /lazy answer 'appended-after-deny' command failed: sett security/);
+  const commits = problemsOf((ticket) => {
+    const invalid = 'set security policies from-zone guest to-zone trust policy half then permit';
+    ticket.lazy[0].commands.push(invalid, 'commit check', 'commit', 'commit confirmed 5', 'commit comment "x"');
+  });
+  assert.equal(commits, '');
+});

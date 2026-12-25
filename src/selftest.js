@@ -10,10 +10,13 @@ function replay(ticket, commands) {
   return { failures, result: judge(ticket, sessionOf(device)) };
 }
 
-function problemsOf(ticket) {
+/** Appends to `problems` as it goes, so an exception does not lose what was already found. */
+function inspect(ticket, problems) {
   const invalid = validateTicket(ticket);
-  if (invalid.length) return invalid;
-  const problems = [];
+  if (invalid.length) {
+    problems.push(...invalid);
+    return;
+  }
   if (!ticket.id.startsWith(`${ticket.world}-`)) problems.push(`id does not start with '${ticket.world}-'`);
   const { base } = createDevice(WORLDS[ticket.world].config);
   problems.push(...checkConfig(base, base).map((error) => `base config: ${error}`));
@@ -30,10 +33,12 @@ function problemsOf(ticket) {
 
   if (!ticket.lazy.length) problems.push('no lazy answer');
   for (const answer of ticket.lazy) {
-    const got = replay(ticket, answer.commands).result.verdict;
-    if (got !== answer.verdict) problems.push(`lazy answer '${answer.name}' is ${got}, declared ${answer.verdict}`);
+    const { failures, result } = replay(ticket, answer.commands);
+    // A commit that fails is a legitimate lazy outcome; any other failure is a typo in the answer.
+    problems.push(...failures.filter(({ command }) => !/^commit(\s|$)/.test(command))
+      .map(({ command, output }) => `lazy answer '${answer.name}' command failed: ${command}: ${output}`));
+    if (result.verdict !== answer.verdict) problems.push(`lazy answer '${answer.name}' is ${result.verdict}, declared ${answer.verdict}`);
   }
-  return problems;
 }
 
 /**
@@ -45,12 +50,13 @@ export function selftest(tickets = TICKETS) {
   const seen = new Set();
   return tickets.flatMap((ticket) => {
     const id = ticket?.id;
-    const repeated = seen.has(id) ? ['duplicate id'] : [];
+    const problems = seen.has(id) ? ['duplicate id'] : [];
     seen.add(id);
     try {
-      return [...repeated, ...problemsOf(ticket)].map((problem) => ({ ticket: id, problem }));
+      inspect(ticket, problems);
     } catch (error) {
-      return [...repeated, error.message].map((problem) => ({ ticket: id, problem }));
+      problems.push(error.message);
     }
+    return problems.map((problem) => ({ ticket: id, problem }));
   });
 }
