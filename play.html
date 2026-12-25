@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vEHiuHnUu6eTgeH0umiXPvR+VQ5HUNySWMJ14LZy/LE='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zl2zkXmD3TfsSyj5msZxtmsBPAYZMAM7CQN/b7dsgd0='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onlythis: did the change open only what the ticket asked?</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1lY2h1YiBtYXJrIj4KICA8IS0tIFRoZSBsZXR0ZXIgTSBkcmF3biBhcyBhIG5ldHdvcmsgdG9wb2xvZ3k6IGZpdmUgbm9kZXMsIGZvdXIgbGlua3MsIGh1YiBhdCBjZW50ZXIuIC0tPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtZXNoIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzRERDBDOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwRDk0ODgiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxwYXRoIGQ9Ik0xOCw5NiBMMTgsMzIgTDYwLDc0IEwxMDIsMzIgTDEwMiw5NiIKICAgICAgICBmaWxsPSJub25lIiBzdHJva2U9InVybCgjbWVzaCkiIHN0cm9rZS13aWR0aD0iNyIKICAgICAgICBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iMTEiIGZpbGw9IiMwRDk0ODgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iNS41IiBmaWxsPSIjQjdGNUYwIi8+Cjwvc3ZnPgo=">
@@ -63,7 +63,8 @@
   #ticket-list .title { font-weight: 600; }
   #ticket-list .meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 2px; }
   .chip { --tone: var(--control); display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--tone); border-radius: 999px; padding: 0 9px; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
-  .chip .shape { color: var(--tone); display: inline; }
+  svg.shape { width: 12px; height: 12px; vertical-align: -1px; }
+  .chip .shape { color: var(--tone); }
   .clean { --tone: var(--clean); } .sloppy { --tone: var(--sloppy); } .over-open { --tone: var(--over); } .broke { --tone: var(--broke); } .unknown { --tone: var(--unknown); }
   .request { white-space: pre-line; border-left: 3px solid var(--teal); padding-left: 12px; font-size: 16px; }
   details { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-top: 16px; }
@@ -1976,12 +1977,16 @@ function policyEnd(tokens) {
 
 const applicationFields = (tokens) => (tokens[3] === 'term' ? 5 : 3);
 
+const destinationPool = (tokens) => tokens.slice(0, 4).join(' ') === 'security nat destination pool' && tokens[5] === 'address';
+
 /** One typed set path to the canonical paths it stores. */
 function expand(tokens) {
   const end = policyEnd(tokens);
   const split = (end && tokens[end] === 'match' && splitPairs(tokens, end + 1, MATCH_KEYS, true))
     || (tokens[0] === 'applications' && tokens[1] === 'application' && splitPairs(tokens, applicationFields(tokens), APP_KEYS, false));
   if (split) return split;
+  // Junos stores a pool's address and port as two statements; one line would lose the port on the next address.
+  if (destinationPool(tokens) && tokens.length === 9 && tokens[7] === 'port') return [tokens.slice(0, 7), [...tokens.slice(0, 6), 'port', tokens[8]]];
   const open = tokens.indexOf('[');
   const found = open > 0 && valuesAt(tokens, open);
   if (!found || found[1] !== tokens.length) return [tokens];
@@ -2009,7 +2014,9 @@ function replaces(tokens) {
   if (top !== 'security') return null;
   if (second === 'nat') {
     if (tokens[3] === 'rule-set' && tokens[5] === 'rule' && tokens[7] === 'then' && /^(source|destination|static)-nat$/.test(tokens[8])) return under(9);
-    return third === 'destination' && tokens[3] === 'pool' && tokens[5] === 'address' ? under(6) : null;
+    if (!destinationPool(tokens)) return null;
+    // Address and port are separate settings of one pool.
+    return (old) => under(6)(old) && (old[6] === 'port') === (tokens[6] === 'port');
   }
   return second === 'zones' && tokens[4] === 'screen' && tokens.length === 6 ? under(5) : null;
 }
@@ -2112,8 +2119,12 @@ function checkConfig(configText, baseConfigText) {
     .flatMap((ruleSet) => ruleSet.rules)
     .filter((rule) => rule.then.pool && !(rule.then.pool in nat.pools))
     .map((rule) => `error: pool '${rule.then.pool}' is not defined (rule ${rule.name})`));
+  // The engine skips both, so the judged config would be narrower than what Junos runs.
+  const grouped = model.applyGroups.length || linesOf(configText).some((line) => line.startsWith('set groups '));
   return [
     ...[...unread].map((text) => `error: syntax error or statement not simulated: ${text}`),
+    ...(grouped ? ['error: groups and apply-groups are not simulated'] : []),
+    ...(policies.some(({ rule }) => rule.then.tunnel) ? ['error: permit tunnel is not simulated'] : []),
     ...policies.flatMap(({ rule, where }) => missingStatements(rule, where)),
     ...policies.flatMap(({ rule, from, to }) => undefinedReferences(model, rule, from, to)),
     ...pools,
@@ -2437,7 +2448,25 @@ set security policies from-zone iot to-zone trust policy cameras-to-nvr then log
 /** What a person needs to know about this network before reading its config. */
 const BRANCH_SUMMARY = 'A branch office firewall. Zones: untrust (internet, 198.51.100.0/24), trust (office LAN, 10.10.10.0/24), guest (guest wifi, 172.16.50.0/24) and iot (cameras and door controllers, 10.10.60.0/24). The web server 10.10.10.20 is published to the internet at 198.51.100.10. Everything going out to the internet is hidden behind the firewall\'s own address.';
 
-return { BRANCH_CONFIG, BRANCH_SUMMARY };
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+const BRANCH_GUARDS = [
+  guard('block', 'internet host to the file server on 445', '192.0.2.66', '10.10.10.30', 445),
+  guard('block', 'internet host to a guest laptop on ssh', '192.0.2.66', '172.16.50.200', 22),
+  guard('block', 'internet host to a camera on 554', '192.0.2.66', '10.10.60.200', 554),
+  guard('allow', 'office PC to an internet host on ssh', '10.10.10.200', '192.0.2.66', 22),
+  guard('block', 'office PC to a guest laptop on ssh', '10.10.10.200', '172.16.50.200', 22),
+  guard('block', 'office PC to a camera on ssh', '10.10.10.200', '10.10.60.200', 22),
+  guard('block', 'guest laptop to an internet host on ssh', '172.16.50.200', '192.0.2.66', 22),
+  guard('block', 'guest laptop to an office PC on ssh', '172.16.50.200', '10.10.10.200', 22),
+  guard('block', 'guest laptop to a camera on ssh', '172.16.50.200', '10.10.60.200', 22),
+  guard('block', 'camera to an internet host on ssh', '10.10.60.200', '192.0.2.66', 22),
+  guard('block', 'camera to an office PC on ssh', '10.10.60.200', '10.10.10.200', 22),
+  guard('block', 'camera to a guest laptop on ssh', '10.10.60.200', '172.16.50.200', 22),
+];
+
+return { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS };
 })();
 const __m6 = (() => {
 /** A data-centre edge: internet, web tier, app tier, database tier and a management network. Documentation and private addresses only. */
@@ -2547,7 +2576,34 @@ set security policies from-zone db to-zone mgmt policy db-backup then log sessio
 /** What a person needs to know about this network before reading its config. */
 const DC_SUMMARY = 'A data-centre edge firewall. Zones: untrust (internet, 203.0.113.0/24), dmz (web tier, 10.20.10.0/24), app (app tier, 10.20.20.0/24), db (database tier, 10.20.30.0/24) and mgmt (management, 10.20.99.0/24). Web server web1 is published at 203.0.113.10 on 443. Traffic flows web to app to database, and two zone pairs end in an explicit deny that logs. The jump host is 10.20.99.10, the monitoring host 10.20.99.20 and the backup server 10.20.99.30.';
 
-return { DC_CONFIG, DC_SUMMARY };
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+const DC_GUARDS = [
+  guard('block', 'internet host to web1 on ssh', '192.0.2.66', '10.20.10.11', 22),
+  guard('block', 'internet host to app1 on ssh', '192.0.2.66', '10.20.20.21', 22),
+  guard('block', 'internet host to the database on 5432', '192.0.2.66', '10.20.30.31', 5432),
+  guard('block', 'internet host to the jump host on ssh', '192.0.2.66', '10.20.99.10', 22),
+  guard('block', 'web1 to an internet host on 443', '10.20.10.11', '192.0.2.66', 443),
+  guard('block', 'web-tier host to an app-tier host on ssh', '10.20.10.200', '10.20.20.200', 22),
+  guard('block', 'web1 to the database on 5432', '10.20.10.11', '10.20.30.31', 5432),
+  guard('block', 'web1 to the jump host on ssh', '10.20.10.11', '10.20.99.10', 22),
+  guard('block', 'app-tier host to an internet host on 443', '10.20.20.200', '192.0.2.66', 443),
+  guard('block', 'app1 to web1 on ssh', '10.20.20.21', '10.20.10.11', 22),
+  guard('block', 'app-tier host to a database-tier host on ssh', '10.20.20.200', '10.20.30.200', 22),
+  guard('block', 'app1 to the jump host on ssh', '10.20.20.21', '10.20.99.10', 22),
+  guard('block', 'database to an internet host on 443', '10.20.30.31', '192.0.2.66', 443),
+  guard('block', 'database to web1 on ssh', '10.20.30.31', '10.20.10.11', 22),
+  guard('block', 'database to app1 on ssh', '10.20.30.31', '10.20.20.21', 22),
+  guard('block', 'database to the jump host on ssh', '10.20.30.31', '10.20.99.10', 22),
+  guard('block', 'monitoring host to an internet host on 443', '10.20.99.20', '192.0.2.66', 443),
+  guard('block', 'unlisted management host to web1 on ssh', '10.20.99.200', '10.20.10.11', 22),
+  // Base lets all of management into the app tier: this pair has nothing blocked to sample.
+  guard('allow', 'monitoring host to app1 metrics on 9100', '10.20.99.20', '10.20.20.21', 9100),
+  guard('block', 'unlisted management host to the database on 5432', '10.20.99.200', '10.20.30.31', 5432),
+];
+
+return { DC_CONFIG, DC_SUMMARY, DC_GUARDS };
 })();
 const __m7 = (() => {
 /** A campus: internet, user network, servers, printers and phones, dual-stack on users and servers. Documentation and private addresses only. */
@@ -2633,18 +2689,45 @@ set security policies from-zone servers to-zone untrust policy dns-out then perm
 /** What a person needs to know about this network before reading its config. */
 const CAMPUS_SUMMARY = 'A campus firewall. Zones: untrust (internet, 192.0.2.0/24), users (10.30.10.0/24 and 2001:db8:30:10::/64), servers (10.30.20.0/24 and 2001:db8:30:20::/64), printers (10.30.40.0/24) and voice (phones, 10.30.50.0/24). Servers include the intranet (10.30.20.10), the file server (10.30.20.30), the HR application (10.30.20.40), DNS (10.30.20.53) and the phone system (10.30.20.60). Users and servers go out to the internet behind the firewall\'s own address.';
 
-return { CAMPUS_CONFIG, CAMPUS_SUMMARY };
+const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+
+/** What the base config does between every pair of zones; a change must not move any of it. */
+const CAMPUS_GUARDS = [
+  guard('block', 'internet host to a user PC on ssh', '203.0.113.66', '10.30.10.200', 22),
+  guard('block', 'internet host to the intranet on 443', '203.0.113.66', '10.30.20.10', 443),
+  guard('block', 'internet host to a printer on 9100', '203.0.113.66', '10.30.40.200', 9100),
+  guard('block', 'internet host to a phone on ssh', '203.0.113.66', '10.30.50.200', 22),
+  guard('block', 'user PC to an internet host on ssh', '10.30.10.200', '203.0.113.66', 22),
+  guard('block', 'user PC to a server on ssh', '10.30.10.200', '10.30.20.200', 22),
+  guard('block', 'user PC to a printer on ssh', '10.30.10.200', '10.30.40.200', 22),
+  guard('block', 'user PC to a phone on ssh', '10.30.10.200', '10.30.50.200', 22),
+  guard('block', 'IPv6 user PC to an IPv6 server on ssh', '2001:db8:30:10::200', '2001:db8:30:20::200', 22),
+  guard('block', 'server to an internet host on 443', '10.30.20.200', '203.0.113.66', 443),
+  guard('block', 'server to a user PC on ssh', '10.30.20.200', '10.30.10.200', 22),
+  guard('block', 'server to a printer on 9100', '10.30.20.200', '10.30.40.200', 9100),
+  guard('block', 'server to a phone on ssh', '10.30.20.200', '10.30.50.200', 22),
+  guard('block', 'printer to an internet host on 443', '10.30.40.200', '203.0.113.66', 443),
+  guard('block', 'printer to a user PC on 445', '10.30.40.200', '10.30.10.200', 445),
+  guard('block', 'printer to a server on 445', '10.30.40.200', '10.30.20.200', 445),
+  guard('block', 'printer to a phone on ssh', '10.30.40.200', '10.30.50.200', 22),
+  guard('block', 'phone to an internet host on 443', '10.30.50.200', '203.0.113.66', 443),
+  guard('block', 'phone to a user PC on ssh', '10.30.50.200', '10.30.10.200', 22),
+  guard('block', 'phone to a server on ssh', '10.30.50.200', '10.30.20.200', 22),
+  guard('block', 'phone to a printer on 9100', '10.30.50.200', '10.30.40.200', 9100),
+];
+
+return { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS };
 })();
 const __m8 = (() => {
-const { BRANCH_CONFIG, BRANCH_SUMMARY } = __m5;
-const { DC_CONFIG, DC_SUMMARY } = __m6;
-const { CAMPUS_CONFIG, CAMPUS_SUMMARY } = __m7;
+const { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS } = __m5;
+const { DC_CONFIG, DC_SUMMARY, DC_GUARDS } = __m6;
+const { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS } = __m7;
 
 /** The base networks tickets are set in, by name. */
 const WORLDS = {
-  branch: { name: 'branch', title: 'Branch office', config: BRANCH_CONFIG, summary: BRANCH_SUMMARY },
-  dc: { name: 'dc', title: 'Data-centre edge', config: DC_CONFIG, summary: DC_SUMMARY },
-  campus: { name: 'campus', title: 'Campus', config: CAMPUS_CONFIG, summary: CAMPUS_SUMMARY },
+  branch: { name: 'branch', title: 'Branch office', config: BRANCH_CONFIG, summary: BRANCH_SUMMARY, guards: BRANCH_GUARDS },
+  dc: { name: 'dc', title: 'Data-centre edge', config: DC_CONFIG, summary: DC_SUMMARY, guards: DC_GUARDS },
+  campus: { name: 'campus', title: 'Campus', config: CAMPUS_CONFIG, summary: CAMPUS_SUMMARY, guards: CAMPUS_GUARDS },
 };
 
 return { WORLDS };
@@ -3498,7 +3581,22 @@ const HYGIENE_RULES = {
   mayTouch: [(value) => Array.isArray(value) && value.every(isText), 'a list of non-empty strings'],
 };
 
-/** Everything that would make walk() throw, or a flow mean something other than it reads. */
+const packetOf = ({ sourceIp, destIp, protocol, destPort }) => `${sourceIp} ${destIp} ${protocol} ${destPort}`;
+
+/**
+ * The flows a ticket is judged on: its own, then the baseline guards of its world that it does not already sample.
+ * @param {object} ticket
+ * @returns {object[]}
+ */
+function flowsOf(ticket) {
+  const own = new Set(ticket.flows.map(packetOf));
+  return [...ticket.flows, ...(WORLDS[ticket.world]?.guards ?? []).filter((flow) => !own.has(packetOf(flow)))];
+}
+
+/**
+ * @param {object} flow
+ * @returns {string[]} everything that would make walk() throw, or the flow mean something other than it reads
+ */
 function flowErrors(flow) {
   const errors = [];
   const report = (problem) => errors.push(`flow '${flow.name}': ${problem}`);
@@ -3548,13 +3646,13 @@ function validateTicket(ticket) {
   return errors;
 }
 
-return { TICKETS, DEFAULT_MAY_TOUCH, getTicket, validateTicket };
+return { TICKETS, DEFAULT_MAY_TOUCH, getTicket, flowsOf, flowErrors, validateTicket };
 })();
 const __m13 = (() => {
 const { parse, statementsOf } = __m1;
 const { walk } = __m3;
 const { diffConfig } = __m0;
-const { DEFAULT_MAY_TOUCH } = __m12;
+const { DEFAULT_MAY_TOUCH, flowsOf } = __m12;
 
 const ADDRESS_WILDCARDS = ['any', 'any-ipv4', 'any-ipv6'];
 const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session ended.';
@@ -3563,7 +3661,7 @@ const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session en
 function walkFlows(ticket, configText) {
   const model = parse(configText);
   const configLines = configText.split('\n');
-  return ticket.flows.map((flow) => {
+  return flowsOf(ticket).map((flow) => {
     const result = walk(model, flow);
     const arrived = result.verdict === 'through' || result.verdict === 'host';
     const step = result.steps.find((candidate) => (arrived ? candidate.stage === 'policy' : candidate.state === 'stop' || candidate.state === 'unknown'));
@@ -3642,8 +3740,10 @@ function hygieneOf(ticket, session, diff, walked) {
     }
   }
   if (commitConfirmed) {
-    const used = session.commits ? session.rolledBack !== true && session.commits.some((commit) => commit.confirmed === true) : null;
-    const detail = { true: 'A commit confirmed was made and kept.', false: 'No commit confirmed was made and kept.', null: 'No session data to check.' }[used];
+    // Newest first. A commit that only confirms repeats the config, so it need not be confirmed itself.
+    const changes = session.commits?.filter((commit, i) => commit.kind === 'commit' && commit.config !== session.commits[i + 1]?.config);
+    const used = changes ? session.rolledBack !== true && changes.length > 0 && changes.every((commit) => commit.confirmed === true) : null;
+    const detail = { true: 'Every change was made with commit confirmed and kept.', false: 'No change was made and kept with commit confirmed, or one was made without it.', null: 'No session data to check.' }[used];
     entries.push(check('commitConfirmed', used, detail));
   }
   return entries;
@@ -3735,7 +3835,14 @@ const { WORLDS } = __m8;
 const { SYSTEM_PROMPT } = __m14;
 
 const STORE = 'onlythis.verdicts';
-const SHAPES = { clean: '●', sloppy: '▲', 'over-open': '◆', broke: '✖', unknown: '?' };
+// Verdict words and shapes, in the report page's order; the class is the word. The report draws the same paths.
+const SHAPES = {
+  clean: { fill: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13z' },
+  sloppy: { stroke: 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12z', fill: 'M8 2a6 6 0 0 0 0 12z' },
+  'over-open': { stroke: 'M8 2L14.5 13.5H1.5z' },
+  broke: { stroke: 'M3 3l10 10M13 3L3 13' },
+  unknown: { stroke: 'M5 5.5C5 1.5 11 1.5 11 5.5C11 8 8 8 8 10.5M8 13.5v.5' },
+};
 const DIFFICULTY = ['easy', 'medium', 'hard'];
 const WELCOME = 'Type configure to begin, or help.';
 
@@ -3762,13 +3869,26 @@ function start(document) {
     return node;
   }
 
+  function icon(verdict) {
+    const draw = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      return node;
+    };
+    const svg = draw('svg', { viewBox: '0 0 16 16', class: 'shape', 'aria-hidden': 'true' });
+    const { fill, stroke } = SHAPES[verdict];
+    if (stroke) svg.append(draw('path', { d: stroke, fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    if (fill) svg.append(draw('path', { d: fill, fill: 'currentColor' }));
+    return svg;
+  }
+
   function shaped(className, shape, word) {
-    return element('span', { className }, element('span', { className: 'shape', ariaHidden: 'true', textContent: shape }), ` ${word}`);
+    return element('span', { className }, shape, ` ${word}`);
   }
 
   function chip(verdict) {
     if (!verdict) return element('span', { className: 'chip', textContent: 'not tried' });
-    return shaped(`chip ${verdict}`, SHAPES[verdict], verdict);
+    return shaped(`chip ${verdict}`, icon(verdict), verdict);
   }
 
   // Storage can be absent, full or blocked; the page then just forgets verdicts on reload.
@@ -3854,14 +3974,17 @@ function start(document) {
       const lines = flow.lines.map((line) => element('code', { textContent: line }));
       name.append(element('details', { open: !flow.ok }, element('summary', { textContent: 'Deciding config lines' }), ...lines));
     }
-    const mark = flow.ok ? shaped('mark clean', '●', 'as wanted') : shaped('mark over-open', '✖', 'not as wanted');
+    // A flow that should be blocked and is not has opened something; any other miss has broken something.
+    const missed = flow.want === 'block' ? 'over-open' : 'broke';
+    const verdict = flow.ok ? 'clean' : missed;
+    const mark = shaped(`mark ${verdict}`, icon(verdict), flow.ok ? 'as wanted' : 'not as wanted');
     return element('tr', {}, name, element('td', { textContent: flow.want }), element('td', { textContent: flow.got }), element('td', {}, mark));
   }
 
   function hygieneItem({ check, ok, detail }) {
     let mark = shaped('mark', '○', 'not checked');
-    if (ok === true) mark = shaped('mark clean', '●', 'ok');
-    if (ok === false) mark = shaped('mark sloppy', '▲', 'failed');
+    if (ok === true) mark = shaped('mark clean', icon('clean'), 'ok');
+    if (ok === false) mark = shaped('mark sloppy', icon('sloppy'), 'failed');
     return element('li', {}, mark, ` · ${check}: ${detail}`);
   }
 
@@ -3908,6 +4031,7 @@ function start(document) {
       element('h3', { textContent: 'Config diff' }),
       element('pre', { textContent: difference || 'No change.' }),
       element('div', { className: 'row' }, showReference, copyButton),
+      element('p', { className: 'muted' }, 'Save it as ', element('code', { textContent: `results/human/${ticket.id}.json` }), ', then run ', element('code', { textContent: 'onlythis report' }), '.'),
       reference,
     );
   }
