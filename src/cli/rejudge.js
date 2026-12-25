@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { oneLine } from './run.js';
 import { createDevice } from '../device.js';
 import { judge, sessionOf } from '../judge.js';
-import { REFUSED_ARGUMENTS, runCli, storedResult } from '../runner.js';
+import { REFUSED_ARGUMENTS, TURN_LIMIT_NOTE, runCli, storedResult } from '../runner.js';
 import { getTicket } from '../tickets.js';
 import { WORLDS } from '../worlds.js';
 
@@ -27,11 +27,19 @@ const runFiles = (directory) => entriesOf(directory)
     .filter((entry) => entry.name.endsWith('.json') && !entry.isDirectory())
     .map((entry) => join(directory, folder.name, entry.name)));
 
-/** Run the transcript's cli calls on a fresh device; null when it answers differently than it did. */
+/** Run the transcript's commands on a fresh device; null when it answers differently than it did. */
 function replay(ticket, transcript) {
   const device = createDevice(WORLDS[ticket.world].config);
   let calls = [];
+  let typed;
   for (const entry of transcript) {
+    const line = typed;
+    typed = entry.role === 'user' ? entry.content : undefined;
+    // A human run has no tool calls: the answer follows the line that was typed.
+    if (entry.role === 'tool' && typeof line === 'string') {
+      if (device.exec(line).output !== entry.content) return null;
+      continue;
+    }
     if (entry.role === 'assistant') calls = [...(entry.toolCalls ?? [])];
     if (entry.role !== 'tool') continue;
     // Only answered calls ran, in the order they were asked.
@@ -52,6 +60,8 @@ function rejudge(path, findTicket) {
   const device = replay(ticket, run.transcript);
   if (!device) return { kind: 'diverged' };
   const result = judge(ticket, sessionOf(device));
+  // The judge cannot know how the session ended; only the stored run does.
+  result.notes.push(...(run.result.notes ?? []).filter((note) => String(note).startsWith(TURN_LIMIT_NOTE)));
   const { verdict, score } = run.result;
   const changed = result.verdict !== verdict || result.score !== score;
   if (JSON.stringify(result) !== JSON.stringify(run.result)) {

@@ -89,12 +89,27 @@ test('transcript arguments are an object for valid JSON and the raw string other
   assert.equal(invalid.arguments, '{nope');
 });
 
-test('never calling done stops at maxTurns', async () => {
+test('never calling done stops at maxTurns and is judged like any session', async () => {
   const model = scripted(calls(cli('help')));
   const result = await run(model.fetchImpl, { maxTurns: 3 });
-  assert.equal(result.error, 'turn limit reached');
+  assert.equal(result.error, null);
   assert.equal(result.turns, 3);
   assert.equal(model.requests.length, 3);
+  assert.ok(result.result.verdict);
+  assert.equal(result.result.notes.at(-1), 'The session hit the turn limit of 3 turns.');
+});
+
+test('running out of turns without ever running cli is still an error', async () => {
+  for (const reply of [text('hello'), calls(call('look', '{}')), calls(call('cli', '{nope'))]) {
+    const result = await run(scripted(reply).fetchImpl, { maxTurns: 1 });
+    assert.equal(result.error, 'no tool calls');
+    assert.deepEqual(result.result.notes, []);
+  }
+});
+
+test('done on the last allowed turn is not a turn limit', async () => {
+  const result = await run(scripted(calls(done)).fetchImpl, { maxTurns: 1 });
+  assert.deepEqual(result.result.notes, []);
 });
 
 test('HTTP failure keeps the status and at most 300 characters of body', async () => {
@@ -231,6 +246,17 @@ test('oversized or deeply nested tool arguments are malformed, not a crash', asy
   assert.match((await run(async () => new Response(body))).error, /^bad response: /);
 });
 
+test('content and names that are not strings are stored as text, so no key hides in a property name', async () => {
+  const apiKey = 'sk-test-private-key';
+  const hidden = { [apiKey]: 'echo' };
+  const content = await run(scripted(text(hidden)).fetchImpl, { apiKey });
+  assert.equal(content.transcript[1].content, '{"[redacted]":"echo"}');
+  const named = await run(scripted(calls({ id: 'a', function: { name: hidden, arguments: '{}' } }), calls(done)).fetchImpl, { apiKey });
+  assert.equal(named.transcript[1].toolCalls[0].name, '{"[redacted]":"echo"}');
+  assert.equal(named.transcript[2].name, '{"[redacted]":"echo"}');
+  for (const result of [content, named]) assert.doesNotMatch(JSON.stringify(result), /sk-test/);
+});
+
 test('an endpoint that is not http or https is never requested', async () => {
   for (const endpoint of ['file:///etc/passwd', 'not a url']) {
     let requests = 0;
@@ -294,11 +320,15 @@ test('run: a bad endpoint or key variable is a usage error that echoes no value'
   assert.equal(existsSync(out), false);
 });
 
-test('run: a very long model name makes a folder of 80 characters', async (t) => {
+test('run: long model names get folders of 80 characters that do not collide', async (t) => {
   const out = temporary(t);
-  const argv = ['--endpoint', ENDPOINT, '--model', 'm'.repeat(1000), '--tickets', ticket.id, '--out', out];
-  assert.equal((await command(t, argv, scripted(calls(done)).fetchImpl)).code, 0);
-  assert.deepEqual(readdirSync(out), ['m'.repeat(80)]);
+  for (const model of [`${'m'.repeat(1000)}a`, `${'m'.repeat(1000)}b`]) {
+    const argv = ['--endpoint', ENDPOINT, '--model', model, '--tickets', ticket.id, '--out', out];
+    assert.equal((await command(t, argv, scripted(calls(done)).fetchImpl)).code, 0);
+  }
+  const folders = readdirSync(out);
+  assert.equal(folders.length, 2);
+  for (const folder of folders) assert.match(folder, /^m{71}-[0-9a-f]{8}$/);
 });
 
 test('run: writes one file per ticket under the model slug and prints a tally', async (t) => {

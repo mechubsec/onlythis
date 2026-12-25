@@ -4,8 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli/rejudge.js';
+import { createDevice } from '../src/device.js';
+import { judge, sessionOf } from '../src/judge.js';
 import { runTicket } from '../src/runner.js';
 import { getTicket } from '../src/tickets.js';
+import { WORLDS } from '../src/worlds.js';
 
 const ticket = getTicket('branch-01-guest-printer');
 
@@ -70,6 +73,44 @@ test('a ticket that gained a flow the run fails rewrites the result only', async
   assert.equal(rewritten.result.verdict, 'broke');
   assert.deepEqual({ ...rewritten, result: run.result }, run);
   assert.deepEqual(readdirSync(join(directory, 'org-m')), [`${ticket.id}.json`]);
+});
+
+/** A run as the human page copies it: each typed line, then what the device answered. */
+function humanRun() {
+  const device = createDevice(WORLDS[ticket.world].config);
+  const transcript = ticket.reference.flatMap((command) => [
+    { role: 'user', content: command },
+    { role: 'tool', name: 'cli', content: device.exec(command).output },
+  ]);
+  return { schema: 1, model: 'human', ticket: ticket.id, error: null, result: judge(ticket, sessionOf(device)), transcript };
+}
+
+test('a human run is replayed from its typed commands', (t) => {
+  const run = humanRun();
+  assert.equal(run.result.score, 100);
+  const { directory, path, text } = store(t, run);
+  const { code, output } = rejudge(t, [directory]);
+  assert.equal(code, 0);
+  assert.equal(output, 'read 1, changed 0, unchanged 1, diverged 0, skipped 0');
+  assert.equal(readFileSync(path, 'utf8'), text);
+});
+
+test('a human run whose output was altered is diverged and left untouched', (t) => {
+  const run = humanRun();
+  run.transcript.at(-1).content += '\naltered';
+  const { directory, path, text } = store(t, run);
+  assert.equal(rejudge(t, [directory]).code, 1);
+  assert.equal(readFileSync(path, 'utf8'), text);
+});
+
+test('the turn limit note survives a rejudge', async (t) => {
+  const fetchImpl = async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [cli('help')] } }] }));
+  const run = await runTicket(ticket, { endpoint: 'http://model-host:1234/v1', model: 'm', maxTurns: 2, fetchImpl });
+  const { directory, path, text } = store(t, run);
+  rejudge(t, [directory]);
+  assert.equal(readFileSync(path, 'utf8'), text);
+  rejudge(t, [directory], { findTicket: stricter });
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).result.notes, ['The session hit the turn limit of 2 turns.']);
 });
 
 test('altered tool output is reported as diverged and the file is not touched', async (t) => {

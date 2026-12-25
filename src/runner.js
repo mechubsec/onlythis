@@ -11,6 +11,8 @@ const CUT_NOTE = '\n[output cut at 8,000 characters]';
 const BODY_LIMIT = 300;
 // Anything shorter is no secret, and blanking it would eat words all over the record.
 const SECRET_MINIMUM = 4;
+/** How the note about a session that ran out of turns begins; `rejudge` keeps such a note. */
+export const TURN_LIMIT_NOTE = 'The session hit the turn limit';
 /** How the tool result for arguments the runner refused begins; such a call never reached the device. */
 export const REFUSED_ARGUMENTS = 'error: the arguments of ';
 const ARGUMENTS_LIMIT = 20000;
@@ -44,13 +46,16 @@ const parseArguments = (raw) => {
   return nestedBeyond(parsed, DEPTH_LIMIT) ? undefined : parsed;
 };
 
+/** What the server sent for a text field, as text: an object could hide a secret in a property name. */
+const asText = (value) => (typeof value === 'string' ? value : value == null ? null : JSON.stringify(value));
+
 /** A tool call as the transcript keeps it: parsed arguments, or the raw text when it is not JSON. */
 const transcribed = (call, secrets) => {
   const raw = call?.function?.arguments;
   const parsed = parseArguments(raw);
   // Scrubbed before the cut, so no half of a key survives it.
   const kept = typeof raw === 'string' ? scrub(raw, secrets).slice(0, OUTPUT_LIMIT) : raw;
-  return { name: call?.function?.name, arguments: parsed === undefined ? kept : parsed };
+  return { name: asText(call?.function?.name), arguments: parsed === undefined ? kept : parsed };
 };
 
 /**
@@ -167,6 +172,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   let malformed = 0;
   let finished = false;
   let ranCli = false;
+  let outOfTurns = false;
   let error = url ? null : 'endpoint must be an http: or https: URL';
 
   const record = (message, entry) => {
@@ -196,7 +202,9 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const converse = async () => {
     while (!error && !finished) {
       if (turns >= maxTurns) {
-        error = 'turn limit reached';
+        // A session that used the device is judged like any other; one that never did could pass by doing nothing.
+        if (ranCli) outOfTurns = true;
+        else error = 'no tool calls';
         break;
       }
       const reply = await complete(`${endpoint.replace(/\/+$/, '')}/chat/completions`, { apiKey: key, timeoutMs, fetchImpl, secrets: errorSecrets },
@@ -212,7 +220,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       const toolCalls = message.tool_calls ?? [];
       record(message, {
         role: 'assistant',
-        content: message.content ?? null,
+        content: asText(message.content),
         ...(toolCalls.length && { toolCalls: toolCalls.map((call) => transcribed(call, recordSecrets)) }),
       });
       if (!toolCalls.length) {
@@ -229,7 +237,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       for (const call of toolCalls) {
         const content = answer(call);
         record({ role: 'tool', tool_call_id: call?.id, content: cut(content) },
-          { role: 'tool', name: call?.function?.name, content: storedResult(content, recordSecrets) });
+          { role: 'tool', name: asText(call?.function?.name), content: storedResult(content, recordSecrets) });
       }
     }
   };
@@ -242,6 +250,9 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     error = `bad response: ${scrub(fault.message, errorSecrets)}`;
   }
 
+  const result = judge(ticket, sessionOf(device));
+  if (outOfTurns) result.notes.push(`${TURN_LIMIT_NOTE} of ${maxTurns} turns.`);
+
   const run = {
     schema: 1,
     model,
@@ -251,7 +262,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
     turns,
     usage,
     error,
-    result: judge(ticket, sessionOf(device)),
+    result,
     transcript,
   };
   // A server can echo what it was sent, and a record must never say where it ran.

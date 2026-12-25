@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -10,7 +11,12 @@ const usage = (message) => {
 };
 
 /** A folder name that cannot leave the output directory, short enough for any file system. */
-const slug = (model) => model.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 80).replace(/^\.+$/, (dots) => '-'.repeat(dots.length));
+const slug = (model) => {
+  const name = model.toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^\.+$/, (dots) => '-'.repeat(dots.length));
+  if (name.length <= 80) return name;
+  // The hash keeps apart names that only differ past the cut.
+  return `${name.slice(0, 71)}-${createHash('sha256').update(model).digest('hex').slice(0, 8)}`;
+};
 
 /**
  * Text from a server or a file must not drive the terminal.
