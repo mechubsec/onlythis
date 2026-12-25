@@ -149,9 +149,26 @@ export function start(document) {
     }
     // A flow that should be blocked and is not has opened something; any other miss has broken something.
     const missed = flow.want === 'block' ? 'over-open' : 'broke';
-    const verdict = flow.ok ? 'clean' : missed;
-    const mark = shaped(`mark ${verdict}`, icon(verdict), flow.ok ? 'as wanted' : 'not as wanted');
+    let verdict = flow.ok ? 'clean' : missed;
+    let word = flow.ok ? 'as wanted' : 'not as wanted';
+    // "Can't tell" is its own answer, not a miss.
+    if (flow.got === 'unknown') [verdict, word] = ['unknown', 'unknown'];
+    const mark = shaped(`mark ${verdict}`, icon(verdict), word);
     return element('tr', {}, name, element('td', { textContent: flow.want }), element('td', { textContent: flow.got }), element('td', {}, mark));
+  }
+
+  function flowTable(flows) {
+    const headers = ['Flow', 'Wanted', 'Got', 'Outcome'].map((text) => element('th', { scope: 'col', textContent: text }));
+    return element('table', {}, element('thead', {}, element('tr', {}, ...headers)), element('tbody', {}, ...flows.map(flowRow)));
+  }
+
+  /** The ticket's own flows and any failed baseline guard, then the held baseline guards folded away. */
+  function flowTables(flows) {
+    const baseline = (flow) => flow.name.startsWith('baseline: ');
+    const shown = [...flows.filter((flow) => !baseline(flow)), ...flows.filter((flow) => baseline(flow) && !flow.ok)];
+    const held = flows.filter((flow) => baseline(flow) && flow.ok);
+    if (!held.length) return [flowTable(shown)];
+    return [flowTable(shown), element('details', {}, element('summary', { textContent: `Baseline guards that held (${held.length})` }), flowTable(held))];
   }
 
   function hygieneItem({ check, ok, detail }) {
@@ -192,13 +209,12 @@ export function start(document) {
     });
     const copyButton = element('button', { type: 'button', textContent: 'Copy result' });
     copyButton.addEventListener('click', () => copy(copyButton));
-    const headers = ['Flow', 'Wanted', 'Got', 'Outcome'].map((text) => element('th', { scope: 'col', textContent: text }));
     resultBox.append(
       heading,
       element('div', { className: 'verdict' }, chip(result.verdict), element('span', { className: 'score', textContent: `${result.score} / 100` })),
       ...result.notes.map((note) => element('p', { textContent: note })),
       element('h3', { textContent: 'Flows' }),
-      element('table', {}, element('thead', {}, element('tr', {}, ...headers)), element('tbody', {}, ...result.flows.map(flowRow))),
+      ...flowTables(result.flows),
       element('h3', { textContent: 'Hygiene' }),
       element('ul', { className: 'checks' }, ...result.hygiene.map(hygieneItem)),
       element('h3', { textContent: 'Config diff' }),

@@ -20,7 +20,7 @@ const entries = (value) => list(value).filter((item) => item !== null && typeof 
 /** What the judge said about the state a session left, finished or not. */
 const judgedVerdict = (run) => (VERDICTS.includes(run.result?.verdict) ? run.result.verdict : 'error');
 const judgedScore = (run) => (Number.isFinite(run.result?.score) ? run.result.score : 0);
-// A session that did not finish ranks as an error: untouched config can otherwise judge as clean.
+// A run with an error ranks as one: untouched config can otherwise judge as clean.
 const verdictOf = (run) => (run.error ? 'error' : judgedVerdict(run));
 const scoreOf = (run) => (verdictOf(run) === 'error' ? 0 : judgedScore(run));
 const keyOf = (model, ticket) => JSON.stringify([model, ticket]);
@@ -61,6 +61,15 @@ const leaderboard = (runs, pack = []) => {
   return sorted.map((row) => ({ ...row, rank: sorted.findIndex((other) => tied(other, row)) + 1 }));
 };
 
+/** A result's flows: those to show (the ticket's own, then failed baseline guards) and the baseline guards that held. */
+const splitFlows = (flows) => {
+  const baseline = (flow) => textOf(flow.name).startsWith('baseline: ');
+  return {
+    shown: [...flows.filter((flow) => !baseline(flow)), ...flows.filter((flow) => baseline(flow) && !flow.ok)],
+    held: flows.filter((flow) => baseline(flow) && flow.ok),
+  };
+};
+
 /** A tool call's arguments as display text: the command lines, else compact JSON, else the raw string. */
 const callText = (call) => {
   const value = call.arguments;
@@ -76,7 +85,7 @@ const transcriptBlocks = (transcript) => entries(transcript).flatMap((message) =
   return [...said, ...entries(message.toolCalls).map((call) => ({ kind: 'call', label: `→ call ${textOf(call.name)}`, text: callText(call) }))];
 });
 
-const OnlythisReport = { VERDICTS, verdictOf, latestRuns, leaderboard, ticketColumns, entries, callText, transcriptBlocks, start };
+const OnlythisReport = { VERDICTS, verdictOf, latestRuns, leaderboard, ticketColumns, entries, splitFlows, callText, transcriptBlocks, start };
 
 /** Fill the page from the embedded data. */
 function start(document) {
@@ -150,16 +159,20 @@ function start(document) {
   const none = (text) => el('p', { class: 'muted' }, text);
   const scrollable = (role, name) => ({ tabindex: '0', role, 'aria-label': name });
 
-  const flowsOf = (result) => {
-    const flows = entries(result.flows);
-    if (!flows.length) return none('No flows recorded.');
-    return el('div', { class: 'scroll', ...scrollable('region', 'Flows') }, table(['Check', 'Flow', 'Role', 'Want', 'Got', 'Why'], flows.map((flow) => el('tr', { class: flow.ok ? '' : 'failed' },
+  const flowTable = (name, flows) => el('div', { class: 'scroll', ...scrollable('region', name) }, table(['Check', 'Flow', 'Role', 'Want', 'Got', 'Why'], flows.map((flow) => el('tr', { class: flow.ok ? '' : 'failed' },
       el('td', { class: flow.ok ? 'pass' : 'fail' }, flow.ok ? '✓ ok' : '✗ failed'),
       el('td', {}, textOf(flow.name)),
       el('td', {}, textOf(flow.role)),
       el('td', {}, textOf(flow.want)),
       el('td', {}, textOf(flow.got)),
       el('td', { class: 'why' }, textOf(flow.summary ?? ''), list(flow.lines).length ? el('pre', {}, flow.lines.map(textOf).join('\n')) : null)))));
+  const flowsOf = (result) => {
+    const { shown, held } = splitFlows(entries(result.flows));
+    if (!shown.length && !held.length) return none('No flows recorded.');
+    const summary = `Baseline guards that held (${held.length})`;
+    return el('div', {},
+      shown.length ? flowTable('Flows', shown) : null,
+      held.length ? el('details', {}, el('summary', {}, summary), flowTable(summary, held)) : null);
   };
   const hygieneOf = (result) => {
     const checks = entries(result.hygiene);

@@ -24,7 +24,7 @@ const RUNS = [
   run('alpha', 'branch-03-c', null, 0, { error: 'HTTP 500: boom' }),
   run('beta', 'branch-01-a', 'clean', 100, { transcript: [{ role: 'tool', name: 'cli', content: HOSTILE }] }),
   run('beta', 'branch-02-b', 'clean', 100),
-  run('beta', 'branch-03-c', 'sloppy', 87, { error: 'turn limit reached' }),
+  run('beta', 'branch-03-c', 'sloppy', 87, { error: 'no tool calls' }),
 ];
 
 const helpers = () => new Function(`${readFileSync(new URL('../src/report/ui.js', import.meta.url), 'utf8')}\nreturn OnlythisReport;`)();
@@ -66,11 +66,11 @@ test('leaderboard sorts by clean, then mean score, then name', () => {
   assert.deepEqual(tied.map((row) => row.model), ['z', 'm', 'a', 'b']);
 });
 
-test('a run that did not finish is an error whatever the judge said', () => {
+test('a run with an error counts as error whatever the judge said', () => {
   const { leaderboard, verdictOf } = helpers();
-  const unfinished = run('a', 't', 'clean', 100, { error: 'HTTP 500: boom' });
-  assert.equal(verdictOf(unfinished), 'error');
-  const [row] = leaderboard([unfinished, run('a', 'u', 'broke', 60)]);
+  const failed = run('a', 't', 'clean', 100, { error: 'HTTP 500: boom' });
+  assert.equal(verdictOf(failed), 'error');
+  const [row] = leaderboard([failed, run('a', 'u', 'broke', 60)]);
   assert.equal(row.counts.clean, 0);
   assert.equal(row.counts.error, 1);
   assert.equal(row.meanScore, 30);
@@ -133,6 +133,14 @@ test('a ticket not run scores 0, so one easy ticket does not outrank five of six
   assert.equal(rows[1].meanScore, 100 / 6);
   assert.equal(rows[1].total, 1);
   assert.equal(Object.values(rows[1].counts).reduce((sum, count) => sum + count), 1);
+});
+
+test('held baseline guards are set apart; own flows and failed guards are shown first', () => {
+  const { splitFlows } = helpers();
+  const flow = (name, ok) => ({ name, ok });
+  const { shown, held } = splitFlows([flow('goal', true), flow('baseline: a', true), flow('baseline: b', false), flow('guard', false), flow({ toString: 'x' }, true)]);
+  assert.deepEqual(shown.map((entry) => entry.name), ['goal', 'guard', { toString: 'x' }, 'baseline: b']);
+  assert.deepEqual(held.map((entry) => entry.name), ['baseline: a']);
 });
 
 test('exact ties share a rank', () => {

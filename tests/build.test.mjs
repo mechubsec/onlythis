@@ -88,3 +88,9 @@ test('the play page says where to save a copied result', () => {
   assert.ok(page.includes('results/human/${ticket.id}.json'));
   assert.ok(page.includes('onlythis report'));
 });
+
+test('the play page folds held baseline guards and has an unknown mark', () => {
+  const page = buildPlay();
+  assert.ok(page.includes('Baseline guards that held (${held.length})'));
+  assert.ok(page.includes("flow.got === 'unknown'"));
+});
