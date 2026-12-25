@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { runTicket } from '../runner.js';
+import { runTicket, webUrl } from '../runner.js';
 import { TICKETS, getTicket } from '../tickets.js';
 
 const usage = (message) => {
@@ -9,11 +9,15 @@ const usage = (message) => {
   return 2;
 };
 
-/** A folder name that cannot leave the output directory. */
-const slug = (model) => model.toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^\.+$/, (dots) => '-'.repeat(dots.length));
+/** A folder name that cannot leave the output directory, short enough for any file system. */
+const slug = (model) => model.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 80).replace(/^\.+$/, (dots) => '-'.repeat(dots.length));
 
-/** Endpoint errors quote the server, which must not drive the terminal. */
-const oneLine = (text) => text.replace(/[\p{Cc}\s]+/gu, ' ');
+/**
+ * Text from a server or a file must not drive the terminal.
+ * @param {string} text
+ * @returns {string}
+ */
+export const oneLine = (text) => text.replace(/[\p{Cc}\s]+/gu, ' ');
 
 /**
  * `onlythis run --endpoint URL --model NAME [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--out DIR]`
@@ -36,6 +40,7 @@ export async function main(argv, { fetchImpl } = {}) {
   });
   const { endpoint, model, out } = values;
   if (!endpoint || !model) return usage('usage: onlythis run --endpoint URL --model NAME');
+  if (!webUrl(endpoint)) return usage('--endpoint needs an http: or https: URL');
   const ids = values.tickets?.split(',') ?? TICKETS.map((ticket) => ticket.id);
   const unknown = ids.filter((id) => !getTicket(id));
   if (unknown.length) return usage(`unknown ticket: ${unknown.join(', ')}; see onlythis list`);
@@ -45,8 +50,10 @@ export async function main(argv, { fetchImpl } = {}) {
   // The upper bound is the largest delay a Node timer holds.
   if (!(timeoutMs > 0 && timeoutMs < 2 ** 31)) return usage('--timeout needs a number of seconds above 0');
   const keyName = values['api-key-env'];
+  // Never echoed: someone may pass the key itself here.
+  if (keyName !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyName)) return usage('--api-key-env needs the name of an environment variable');
   const apiKey = keyName === undefined ? null : process.env[keyName];
-  if (apiKey === undefined || apiKey === '') return usage(`environment variable ${keyName} is not set`);
+  if (apiKey === undefined || apiKey === '') return usage('the environment variable named by --api-key-env is not set');
 
   const directory = join(out, slug(model));
   mkdirSync(directory, { recursive: true });

@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,21 +67,16 @@ test('usage errors exit 2', () => {
   assert.equal(cli(['play']).status, 2);
   assert.equal(cli(['list', '--bogus']).status, 2);
   assert.equal(cli(['frobnicate']).status, 2);
+  assert.equal(cli(['rejudge', '--bogus']).status, 2);
   assert.equal(cli(['../selftest']).status, 2);
 });
 
-test('no arguments and help print all seven commands', () => {
+test('no arguments and help print all eight commands', () => {
   for (const args of [[], ['help']]) {
     const { status, stdout } = cli(args);
     assert.equal(status, 0);
-    for (const command of ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report']) assert.match(stdout, new RegExp(`^  ${command}\\b`, 'm'));
+    for (const command of ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge']) assert.match(stdout, new RegExp(`^  ${command}\\b`, 'm'));
   }
-});
-
-test('run is not built yet', { skip: existsSync(new URL('../src/cli/run.js', import.meta.url)) }, () => {
-  const { status, stderr } = cli(['run']);
-  assert.equal(status, 2);
-  assert.match(stderr, /'run' is not built yet/);
 });
 
 test('play runs a session through stdin and prints the result', () => {

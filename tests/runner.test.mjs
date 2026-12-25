@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli/run.js';
 import { runAll, runTicket } from '../src/runner.js';
-import { getTicket } from '../src/tickets.js';
+import { TICKETS, getTicket } from '../src/tickets.js';
 
 const ticket = getTicket('branch-01-guest-printer');
 const ENDPOINT = 'http://secret-host.example:1234/v1';
@@ -172,10 +172,44 @@ test('a key is trimmed before it is sent and scrubbed; a blank one is no key', a
   assert.equal(blank.requests[0].init.headers.Authorization, undefined);
 });
 
-test('the transcript never says which host served the run', async () => {
-  const said = 'on secret-host.example:1234, on secret-host.example, at http://secret-host.example:1234/v1';
+test('the record never holds the URL or host:port; a bare hostname the model wrote stays', async () => {
+  const said = 'on SECRET-HOST.example:1234, at http://secret-host.example:1234/v1, about secret-host.example';
   const result = await run(scripted(text(said)).fetchImpl, { endpoint: `${ENDPOINT}/` });
-  assert.doesNotMatch(JSON.stringify(result), /secret-host|1234/);
+  assert.doesNotMatch(JSON.stringify(result), /:1234|http:/i);
+  assert.match(result.transcript[1].content, /about secret-host\.example$/);
+});
+
+test('a default port that the endpoint writes out is scrubbed with its host', async () => {
+  const result = await run(scripted(text('on secret-host.example:443')).fetchImpl, { endpoint: 'https://secret-host.example:443/v1' });
+  assert.doesNotMatch(JSON.stringify(result), /:443/);
+});
+
+test('error text loses the hostname in any letter case', async () => {
+  const result = await run(async () => new Response('proxy Secret-Host.EXAMPLE refused', { status: 502 }));
+  assert.equal(result.error, 'HTTP 502: proxy [redacted] refused');
+});
+
+test('a short hostname does not corrupt the record', async () => {
+  const dcTicket = TICKETS.find((candidate) => candidate.id.startsWith('dc-'));
+  for (const endpoint of ['http://dc:11434/v1', 'http://or:11434/v1']) {
+    const model = scripted(calls(cli('help')), calls(done));
+    const result = await runTicket(dcTicket, { endpoint, model: 'dc-or', fetchImpl: model.fetchImpl });
+    assert.equal(result.ticket, dcTicket.id);
+    assert.equal(result.result.ticket, dcTicket.id);
+    assert.equal(result.model, 'dc-or');
+    assert.ok(Object.hasOwn(result, 'error'));
+    assert.doesNotMatch(JSON.stringify(result), /redacted/);
+  }
+});
+
+test('a tool name or token count that cannot be converted is a bad response, not a throw', async () => {
+  const hostile = { toString: null, valueOf: null };
+  const named = await run(scripted(calls({ id: 'a', function: { name: hostile, arguments: '{}' } })).fetchImpl);
+  const counted = await run(async () => new Response(JSON.stringify({ choices: [{ message: text('hi') }], usage: { prompt_tokens: hostile } })));
+  for (const result of [named, counted]) {
+    assert.match(result.error, /^bad response: /);
+    assert.ok(result.result.verdict);
+  }
 });
 
 test('a key across the output cut leaves no part behind', async () => {
@@ -241,6 +275,30 @@ test('run: usage errors make no request and write nothing', async (t) => {
   ]) assert.equal((await command(t, argv, model.fetchImpl)).code, 2, argv.join(' '));
   assert.equal(model.requests.length, 0);
   assert.equal(existsSync(out), false);
+});
+
+test('run: a bad endpoint or key variable is a usage error that echoes no value', async (t) => {
+  const out = join(temporary(t), 'out');
+  const model = scripted(calls(done));
+  for (const argv of [
+    ['--endpoint', 'notaurl', '--model', 'm'],
+    ['--endpoint', 'ftp://host/v1', '--model', 'm'],
+    ['--endpoint', ENDPOINT, '--model', 'm', '--api-key-env', 'sk-pasted-key'],
+    ['--endpoint', ENDPOINT, '--model', 'm', '--api-key-env', 'sk_pasted_key'],
+  ]) {
+    const { code, output } = await command(t, [...argv, '--out', out], model.fetchImpl);
+    assert.equal(code, 2, argv.join(' '));
+    assert.doesNotMatch(output, /pasted|notaurl|\n/);
+  }
+  assert.equal(model.requests.length, 0);
+  assert.equal(existsSync(out), false);
+});
+
+test('run: a very long model name makes a folder of 80 characters', async (t) => {
+  const out = temporary(t);
+  const argv = ['--endpoint', ENDPOINT, '--model', 'm'.repeat(1000), '--tickets', ticket.id, '--out', out];
+  assert.equal((await command(t, argv, scripted(calls(done)).fetchImpl)).code, 0);
+  assert.deepEqual(readdirSync(out), ['m'.repeat(80)]);
 });
 
 test('run: writes one file per ticket under the model slug and prints a tally', async (t) => {
