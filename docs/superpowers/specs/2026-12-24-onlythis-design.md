@@ -171,6 +171,8 @@ Errors, in this order:
 
 Nothing else is validated. Read `vendor/packetwalk/junos.js` for the model's shape; do not change vendored files.
 
+Also refused at commit, because the engine would ignore them and the judged state would be narrower than a real device's: `groups` and `apply-groups`, and `then permit tunnel`.
+
 ## Tickets
 
 ```js
@@ -227,6 +229,7 @@ Result:
 }
 ```
 
+- The flows judged are `flowsOf(ticket)`: the ticket's own flows, then its world's baseline guards (`WORLDS[name].guards`, named `baseline: …`), leaving out a baseline guard whose source, destination, protocol and port a ticket flow already has. Baseline guards sample every ordered pair of zones with what the base config does, so a change that opens the network somewhere the ticket's own flows do not look is still seen.
 - `lines` are the config lines of the step that decided the flow (the stopping step, or the `policy` step when it got through), as text.
 - `opened` counts guards with `want: 'block'` that are not ok. `broken` counts goals not ok plus guards with `want: 'allow'` not ok. `unknown` counts flows with `got: 'unknown'`.
 - Verdict, first match wins: `unknown` if `counts.unknown > 0`; `over-open` if `opened > 0`; `broke` if `broken > 0`; `sloppy` if any hygiene check is `false`; else `clean`.
@@ -241,7 +244,7 @@ Hygiene checks, in this order, each producing one entry:
 | `mayTouch` | not `noChange` | Every added or removed line, without its leading `set ` or `deactivate `, starts with one of the prefixes. `detail` lists the offending lines. |
 | `log` | `hygiene.log` | For every goal flow with `want: 'allow'` that is ok, the policy that permits it has a `then log session-init` or `then log session-close` line. A flow permitted by no named policy fails. |
 | `noAny` | `hygiene.noAny` | For those same policies, none of the listed match fields has the value `any` (`any-ipv4` and `any-ipv6` count for addresses). |
-| `commitConfirmed` | `hygiene.commitConfirmed` | `commits` has an entry with `confirmed: true` and `rolledBack` is false. `null` when the session has no `commits`. |
+| `commitConfirmed` | `hygiene.commitConfirmed` | Every commit that changed the active config was a `commit confirmed`, at least one such commit exists, and `rolledBack` is false. A plain `commit` that only confirms changes nothing and passes. `null` when the session has no `commits`. |
 
 The deciding policy of a flow is found from the `policy` step's line numbers: take the first of those config lines containing ` policy `, and its tokens through `policy <name>` are the policy's prefix.
 
@@ -254,6 +257,8 @@ The deciding policy of a flow is found from the `policy` step's line numbers: ta
 3. On the base config no flow is `unknown`, every guard is ok, and (unless `noChange`) at least one goal is not ok.
 4. The reference answer: every command returns `ok: true`, verdict `clean`, score 100.
 5. At least one lazy answer exists. Each ends with exactly its declared verdict, one of `sloppy`, `over-open`, `broke`.
+
+Two more checks keep the judge honest. Each world's baseline guards must hold on its base config. And for every ticket, the reference answer followed by `set security policies default-policy permit-all`, and the reference followed by a global policy that permits any to any, must both judge `over-open`: no ticket may call a wide-open firewall clean. A lazy answer's failed command is a problem unless it is a commit, which may fail by design.
 
 ## Prompt (`src/prompt.js`)
 
@@ -286,16 +291,17 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
 - POST `<endpoint>/chat/completions` (endpoint is a base URL such as `http://host:11434/v1`; it must be `http:` or `https:`). Body: `model`, `messages`, `tools`, `tool_choice: 'auto'`, `temperature`. `Authorization: Bearer <apiKey>` only when a key is given.
 - Tools: `cli({ command: string })` and `done({ summary: string })`.
 - Each `cli` call runs `device.execAll(command)`; the tool result is each command's prompt, command and output, capped at 8,000 characters with a line saying it was cut.
-- The loop ends on `done`, on `maxTurns` assistant turns, or when the assistant answers twice in a row without a tool call (after the first, add a user message: `Use the cli tool, or call done when you are finished.`).
-- Then `judge(ticket, sessionOf(device))`.
-- Returns `{ schema: 1, model, ticket, startedAt, seconds, turns, usage: { promptTokens, completionTokens }, error: null | string, result, transcript }`. `transcript` is the messages after the system prompt: `{ role, content, toolCalls?: [{ name, arguments }], name? }`. `error` is set (and `result` is still the judge's result for whatever state the device reached) for an HTTP failure (`HTTP <status>: <first 300 chars of body>`), a timeout, malformed tool arguments repeated twice, `no tool calls`, or `turn limit reached`.
-- Neither `endpoint` nor `apiKey` appears anywhere in the returned object.
+- The loop ends on `done`, on `maxTurns` assistant turns, or when the assistant answers twice in a row without a tool call (after the first, add a user message: `Use the cli tool, or call done when you are finished.`). Ending that way is a normal end when the session ran at least one `cli` call: many models finish with a text reply, and the test is the firewall's end state, not tool etiquette. It is the error `no tool calls` only when the session never called `cli`.
+- Then `judge(ticket, sessionOf(device))`. Using up `maxTurns` is not an error: the session is judged on the state it left, and `result.notes` says it hit the turn limit. `error` is for sessions that cannot be judged fairly: endpoint and response failures, and `no tool calls`.
+- Returns `{ schema: 1, model, ticket, startedAt, seconds, turns, usage: { promptTokens, completionTokens }, error: null | string, result, transcript }`. `transcript` is the messages after the system prompt: `{ role, content, toolCalls?: [{ name, arguments }], name? }`, where `arguments` is the parsed object when the model sent valid JSON and the raw string otherwise. `error` is set (and `result` is still the judge's result for whatever state the device reached) for an HTTP failure (`HTTP <status>: <first 300 chars of body>`), a timeout, malformed tool arguments repeated twice, `no tool calls`, or `turn limit reached`.
+- Neither `endpoint` nor `apiKey` appears anywhere in the returned object. Error text is scrubbed of the key, the endpoint URL, its host and its hostname. The whole record is scrubbed of the key, the endpoint URL (with and without a trailing slash) and `host:port` when the URL names a port; a bare hostname is not scrubbed from the record, because replacing a short name such as `dc` everywhere corrupts it. `model` and `ticket` always hold the trusted values.
+- Any exception inside the loop becomes the run error `bad response: …`; the judge still runs.
 
 `runAll(tickets, options)` runs them one after another and returns the array.
 
 ## CLI (`bin/onlythis.mjs`)
 
-`onlythis <command> [options]`. The dispatcher imports `src/cli/<command>.js` and calls `main(argv)`; a missing module prints `onlythis: '<command>' is not built yet` and exits 2. No arguments or `help` prints usage. Exit codes: 0 success, 1 the thing checked failed, 2 usage error.
+`onlythis <command> [options]`. The dispatcher imports `src/cli/<command>.js` and calls `main(argv)`; an unknown command is a usage error. No arguments or `help` prints usage. Exit codes: 0 success, 1 the thing checked failed, 2 usage error.
 
 | Command | Does |
 |---|---|
@@ -305,13 +311,14 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
 | `judge <ticket> --config FILE` | Judge a config file as the final state. Exit 0 only when clean. |
 | `selftest` | Run `selftest()`. Print problems. Exit 1 if any. |
 | `run --endpoint URL --model NAME [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--out DIR]` | Run tickets against a model. Writes `DIR/<model-slug>/<ticket-id>.json` (default DIR `results`). Prints one line per ticket and a summary. The key is read from the named environment variable and never printed. |
+| `rejudge [DIR]` | Replay every stored run's commands on a fresh device, judge with the current tickets and rewrite `result`. A run whose replayed output differs from the stored output is reported as diverged and left alone (exit 1). |
 | `report [DIR] [-o FILE]` | Build the report page from every `*/**.json` run file under DIR (default `results`, output `report.html`). |
 
 ## Report (`src/report.js`)
 
 `buildReport(runs, { generatedAt })` returns one offline HTML document. Data is embedded as JSON with every `<` written as `\u003c`. The script is hash-pinned in a CSP `default-src 'none'`, as packetwalk does. All run text (transcripts, summaries, model names) reaches the DOM through `textContent` only.
 
-Shows: a leaderboard row per model (tickets clean, sloppy, over-open, broke, unknown, error; mean score), sorted by clean count then mean score; a ticket by model grid of verdict chips; a detail view for one run with its flows, hygiene, config diff and transcript; a "how to read this" section stating that the device is simulated, that it rejects only what it knows how to check, and that guard flows sample the space. Verdicts are shown with a word and a shape, never colour alone.
+Shows: a leaderboard row per model (tickets clean, sloppy, over-open, broke, unknown, error; mean score), sorted by clean count then mean score; a ticket by model grid of verdict chips; a detail view for one run with its flows, hygiene, config diff and transcript; a run whose `error` is set counts as `error` on the leaderboard and grid whatever the judge said, and its judged state stays visible in the detail view; the ticket columns are the pack's tickets, and a model's mean score is its total over all columns, so a ticket not run scores 0; a "how to read this" section stating that the device is simulated, that it rejects only what it knows how to check, and that guard flows sample the space. Verdicts are shown with a word and a shape, never colour alone.
 
 ## Human mode (`src/play/`)
 
@@ -336,3 +343,4 @@ mechub: ink `#0B0D12`/`#12151C`/`#171A22`, border `#262B38`, text `#E8EAED`/`#9A
 - Guard flows sample the space. A clean verdict means no sampled guard opened.
 - packetwalk walks the first packet of a new session from static config. Its own limits apply.
 - One run per model per ticket. No variance estimate.
+- Only the final state is judged. A change that was open for a while and then rolled back is not seen.

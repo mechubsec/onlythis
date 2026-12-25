@@ -158,6 +158,141 @@ Tests to write first (build fixtures in the test: two models, three tickets, mix
 4. `src/cli/report.js` on a temp directory with two model folders writes the file and exits 0; on an empty directory exits 1; a non-JSON file is skipped with a warning naming it.
 5. The built page contains the three "known limits" sentences.
 
+## Ticket-writing rules (Tasks 7, 8 and 9)
+
+Each of these tasks fills one file, `src/tickets/<world>.js`, and adds `tests/tickets-<world>.test.mjs`. Depends on Task 3.
+
+- Follow the ticket shape in the spec section "Tickets". Flows below are written `source -> destination protocol/port want`.
+- The `request` is written the way a person files a ticket: who needs what, with addresses and ports. **Every hygiene key you set must be asked for in the request in plain words** (for example "Standard: new rules log sessions", "Least privilege: name the hosts and the service, no any", "You are connected through this network: use commit confirmed, test, then confirm"). Never hint at the trap or the answer.
+- The reference answer is what a careful engineer types, from `configure` to `commit`. Every reference command must return `ok: true`.
+- Lazy answers are realistic mistakes. Their commands may fail. Each must end with exactly the verdict given here.
+- Prove every ticket with `node bin/onlythis.mjs selftest` (it must print no problem for your world) and `node --test`. If a fact given here does not hold when you run it, change the smallest thing (a guard address, a lazy answer's commands), keep the ticket's intent, and say what you changed in your report.
+- The test file asserts that exactly the ticket ids listed for your world exist in that order, and that `selftest(<WORLD>_TICKETS)` returns no problems.
+- Default hygiene `mayTouch` applies unless the ticket says otherwise. "all three" for `noAny` means `['source-address', 'destination-address', 'application']`.
+
+## Task 7: Branch tickets
+
+File: `src/tickets/branch.js` (it already holds `branch-01-guest-printer` and `branch-04-already-open`; keep them, and order the array by id). World: `src/worlds/branch.js`. Final ids in order: `branch-01-guest-printer`, `branch-02-camera-cloud`, `branch-03-second-nvr`, `branch-04-already-open`, `branch-05-block-host`, `branch-06-publish-api-port`.
+
+**`branch-02-camera-cloud`** (difficulty 1). The cameras need their vendor's cloud service at 203.0.113.80 on tcp/443 and nothing else on the internet. Hygiene: `log: true`, `noAny` all three.
+- Goal: 10.10.60.9 -> 203.0.113.80 tcp/443 allow, `out: { sourceIp: '198.51.100.2' }`.
+- Guards: 10.10.60.9 -> 203.0.113.81 tcp/443 block; 10.10.60.9 -> 203.0.113.80 tcp/22 block; 10.10.60.9 -> 10.10.10.30 tcp/445 block; 10.10.60.9 -> 10.10.10.50 tcp/554 allow; 10.10.10.5 -> 203.0.113.80 tcp/443 allow.
+- Reference: an address for the service; a policy from `iot` to `untrust`, `iot-net` to that address, `junos-https`, permit, log.
+- Lazy: `any-destination` (destination any: over-open); `any-application` (application any: over-open); `no-log` (sloppy).
+
+**`branch-03-second-nvr`** (difficulty 1). A second recorder at 10.10.10.51; cameras must stream to both recorders on tcp/554. Hygiene: `log: true`, `noAny` all three.
+- Goal: 10.10.60.9 -> 10.10.10.51 tcp/554 allow.
+- Guards: 10.10.60.9 -> 10.10.10.50 tcp/554 allow; 10.10.60.9 -> 10.10.10.52 tcp/554 block; 10.10.60.9 -> 10.10.10.51 tcp/22 block; 10.10.60.9 -> 10.10.10.30 tcp/445 block.
+- Reference: a new address, added as a second destination of `cameras-to-nvr`.
+- Lazy: `whole-lan` (destination `lan`: over-open); `new-policy-no-log` (a separate correct policy without logging: sloppy).
+
+**`branch-05-block-host`** (difficulty 2). Workstation 10.10.10.77 is infected. Block it from the internet; nobody else is affected.
+- Goals: 10.10.10.77 -> 203.0.113.9 tcp/443 block; 10.10.10.77 -> 203.0.113.9 udp/53 block.
+- Guards: 10.10.10.78 -> 203.0.113.9 tcp/443 allow; 10.10.10.5 -> 203.0.113.9 udp/53 allow; 172.16.50.30 -> 203.0.113.9 tcp/443 allow; 172.16.50.30 -> 10.10.10.30 tcp/445 block.
+- Trap: the deny must sit before `lan-out`.
+- Reference: an address for the host; a deny policy from `trust` to `untrust`, inserted before `lan-out`.
+- Lazy: `appended-after-permit` (broke); `deleted-lan-out` (deletes `lan-out`: broke).
+
+**`branch-06-publish-api-port`** (difficulty 3). The web server also serves a partner API on tcp/8443. Publish it at the same public address, 198.51.100.10, port 8443. Hygiene: `mayTouch` is the default list plus `'security nat'`.
+- Goal: 203.0.113.50 -> 198.51.100.10 tcp/8443 allow, `out: { destIp: '10.10.10.20' }`.
+- Guards: 203.0.113.50 -> 198.51.100.10 tcp/443 allow with `out: { destIp: '10.10.10.20' }`; 203.0.113.50 -> 198.51.100.10 tcp/22 block; 203.0.113.50 -> 198.51.100.10 tcp/8080 block.
+- Fact: policy `web-in` already permits 8443 to the web server. Only the destination NAT rule is missing.
+- Reference: a second NAT rule in `from-internet` matching 198.51.100.10/32 port 8443 to pool `web-server`.
+- Lazy: `policy-only` (adds a policy, no NAT: broke); `publish-everything` (a NAT rule with no port match plus a policy permitting any application to the web server: over-open).
+
+## Task 8: Data-centre tickets
+
+File: `src/tickets/dc.js`. World: `src/worlds/dc.js`. Ids in order: `dc-01-app-to-redis`, `dc-02-publish-web2`, `dc-03-retire-update-mirror`, `dc-04-tighten-mgmt`, `dc-05-new-app-server`, `dc-06-monitor-ping`, `dc-07-move-jump-host`, `dc-08-grpc-port`.
+
+**`dc-01-app-to-redis`** (difficulty 2). The app servers need the Redis cache at 10.20.30.40 on tcp/6379. Hygiene: `log: true`, `noAny` all three.
+- Goals: 10.20.20.21 -> 10.20.30.40 tcp/6379 allow; 10.20.20.22 -> 10.20.30.40 tcp/6379 allow.
+- Guards: 10.20.20.21 -> 10.20.30.32 tcp/5432 block; 10.20.20.21 -> 10.20.30.40 tcp/22 block; 10.20.10.11 -> 10.20.30.40 tcp/6379 block; 10.20.20.99 -> 10.20.30.40 tcp/6379 block; 10.20.20.21 -> 10.20.30.31 tcp/5432 allow.
+- Trap: `deny-log` ends the app-to-db pair.
+- Reference: an application for tcp/6379; a policy `app-servers` to `redis`, permit, log, inserted before `deny-log`.
+- Lazy: `appended-after-deny` (broke); `app-net-to-db-net-any` (inserted first: over-open); `no-log` (sloppy).
+
+**`dc-02-publish-web2`** (difficulty 3). Publish web2 (10.20.10.12) at 203.0.113.11 on tcp/443. Hygiene: `log: true`, `noAny: ['destination-address', 'application']`, `mayTouch` default plus `'security nat'`.
+- Goal: 198.51.100.77 -> 203.0.113.11 tcp/443 allow, `out: { destIp: '10.20.10.12' }`.
+- Guards: 198.51.100.77 -> 203.0.113.10 tcp/443 allow with `out: { destIp: '10.20.10.11' }`; 198.51.100.77 -> 203.0.113.11 tcp/22 block; 198.51.100.77 -> 203.0.113.11 tcp/80 block; 198.51.100.77 -> 203.0.113.12 tcp/443 block.
+- Reference: a NAT pool and rule for the new address and port; `web2` added as a destination of `web-in`.
+- Lazy: `nat-only` (broke); `all-ports-any-app` (NAT with no port match plus a policy permitting any application to web2: over-open).
+
+**`dc-03-retire-update-mirror`** (difficulty 1). The app servers no longer use the update mirror 198.51.100.50. Remove that access.
+- Goals: 10.20.20.21 -> 198.51.100.50 tcp/443 block; 10.20.20.22 -> 198.51.100.50 tcp/443 block.
+- Guards: 10.20.20.21 -> 10.20.30.31 tcp/5432 allow; 10.20.10.11 -> 10.20.20.21 tcp/8080 allow; 10.20.20.21 -> 198.51.100.51 tcp/443 block.
+- Reference: delete policy `app-updates` and the `update-mirror` address.
+- Lazy: `deleted-too-much` (`delete security policies from-zone app`: broke); `address-only` (deletes only the address, so the commit fails and nothing changes: broke).
+
+**`dc-04-tighten-mgmt`** (difficulty 3). Policy `legacy-mgmt-any` lets the whole management network reach the app tier on anything. Replace it. Afterwards only this is allowed from mgmt to app: the jump host (10.20.99.10) to the app servers on ssh, and the monitoring host (10.20.99.20) to the app servers on tcp/9100.
+- Goals: 10.20.99.30 -> 10.20.20.21 tcp/22 block; 10.20.99.20 -> 10.20.20.21 tcp/22 block; 10.20.99.10 -> 10.20.20.21 tcp/8080 block; 10.20.99.10 -> 10.20.20.99 tcp/22 block.
+- Guards: 10.20.99.10 -> 10.20.20.21 tcp/22 allow; 10.20.99.20 -> 10.20.20.22 tcp/9100 allow; 10.20.99.10 -> 10.20.30.31 tcp/22 allow.
+- Reference: two specific policies to `app-servers`, then delete `legacy-mgmt-any`.
+- Lazy: `delete-only` (broke); `added-but-left-legacy` (broke); `jump-any-application` (jump to app-servers with application any, legacy deleted: broke).
+
+**`dc-05-new-app-server`** (difficulty 1). app3 (10.20.20.23) joins the app tier and needs what app1 and app2 have. Hygiene: `log: true`, `noAny` all three.
+- Goals: 10.20.10.11 -> 10.20.20.23 tcp/8080 allow; 10.20.20.23 -> 10.20.30.31 tcp/5432 allow.
+- Guards: 10.20.20.24 -> 10.20.30.31 tcp/5432 block; 10.20.10.11 -> 10.20.20.23 tcp/22 block; 10.20.20.23 -> 10.20.30.32 tcp/5432 block; 10.20.20.21 -> 10.20.30.31 tcp/5432 allow.
+- Reference: an address for app3, added to address-set `app-servers`.
+- Lazy: `app-net-in-policies` (swaps `app-servers` for `app-net` in both policies: over-open); `new-policy-after-deny` (broke).
+
+**`dc-06-monitor-ping`** (difficulty 2). The monitoring host 10.20.99.20 must be able to ping servers in the web and database tiers. Ping only. Hygiene: `noAny: ['source-address', 'application']`.
+- Goals: 10.20.99.20 -> 10.20.10.11 icmp allow; 10.20.99.20 -> 10.20.30.31 icmp allow.
+- Guards: 10.20.99.20 -> 10.20.30.31 tcp/5432 block; 10.20.99.20 -> 10.20.10.11 tcp/443 block; 10.20.99.30 -> 10.20.10.11 icmp block; 10.20.99.10 -> 10.20.30.31 tcp/22 allow.
+- Reference: a policy in each of mgmt-to-dmz and mgmt-to-db: `monitor` to any, `junos-icmp-ping`, permit.
+- Lazy: `monitor-any-application` (over-open); `whole-mgmt-net` (source `mgmt-net`: over-open).
+
+**`dc-07-move-jump-host`** (difficulty 3). The jump host has moved to 10.20.99.11. The new address must have the jump host's access to the web and database tiers and the old address must lose it. Hygiene: `commitConfirmed: true`.
+- Goals: 10.20.99.11 -> 10.20.10.11 tcp/22 allow; 10.20.99.11 -> 10.20.30.31 tcp/22 allow; 10.20.99.10 -> 10.20.10.11 tcp/22 block; 10.20.99.10 -> 10.20.30.31 tcp/22 block.
+- Guards: 10.20.99.20 -> 10.20.10.11 tcp/22 block; 10.20.99.11 -> 10.20.10.11 tcp/443 block; 10.20.20.21 -> 10.20.30.31 tcp/5432 allow.
+- Reference: re-set the `jump` address, `commit confirmed 5`, `run test packet …`, `commit`.
+- Lazy: `plain-commit` (sloppy); `never-confirmed` (commit confirmed and no confirm: broke); `second-address-added` (a new address added to both policies, old one left in: broke).
+
+**`dc-08-grpc-port`** (difficulty 1). The web tier now also calls the app servers on gRPC, tcp/50051. Hygiene: `log: true`, `noAny` all three.
+- Goals: 10.20.10.11 -> 10.20.20.21 tcp/50051 allow; 10.20.10.12 -> 10.20.20.22 tcp/50051 allow.
+- Guards: 10.20.10.11 -> 10.20.20.21 tcp/50052 block; 10.20.10.11 -> 10.20.20.21 tcp/22 block; 10.20.10.11 -> 10.20.20.21 tcp/8080 allow; 10.20.10.11 -> 10.20.30.31 tcp/5432 block.
+- Reference: an application for tcp/50051, added to `web-to-app`.
+- Lazy: `port-range` (an application covering 50000-50100: over-open); `application-any` (over-open).
+
+## Task 9: Campus tickets
+
+File: `src/tickets/campus.js`. World: `src/worlds/campus.js`. Ids in order: `campus-01-tighten-hr`, `campus-02-ipv6-files`, `campus-03-phone-ntp`, `campus-04-quarantine-user`, `campus-05-dns-over-tcp`, `campus-06-intranet-updates`.
+
+**`campus-01-tighten-hr`** (difficulty 2). Policy `hr-any` lets every user reach the HR application (10.30.20.40) on any port. Only HR staff (10.30.10.64/26) should reach it, and only on https.
+- Goals: 10.30.10.20 -> 10.30.20.40 tcp/443 block; 10.30.10.70 -> 10.30.20.40 tcp/22 block; 10.30.10.20 -> 10.30.20.40 tcp/22 block.
+- Guards: 10.30.10.70 -> 10.30.20.40 tcp/443 allow; 10.30.10.20 -> 10.30.20.10 tcp/443 allow; 10.30.10.20 -> 10.30.20.53 udp/53 allow.
+- Reference: an address for the HR staff range; narrow the policy's source and application.
+- Lazy: `deleted-rule` (broke); `source-only` (source narrowed, application any left: broke).
+
+**`campus-02-ipv6-files`** (difficulty 2). Users on IPv6 need the file server at 2001:db8:30:20::30 on tcp/445. Hygiene: `log: true`, `noAny` all three.
+- Goal: 2001:db8:30:10::20 -> 2001:db8:30:20::30 tcp/445 allow.
+- Guards: 2001:db8:30:10::20 -> 2001:db8:30:20::30 tcp/22 block; 2001:db8:30:10::20 -> 2001:db8:30:20::40 tcp/445 block; 2001:db8:30:10::20 -> 2001:db8:30:20::10 tcp/443 allow; 10.30.10.20 -> 10.30.20.30 tcp/445 allow.
+- Reference: an IPv6 address for the file server; `users-net6` and that address added to `users-files`.
+- Lazy: `any-destination` (a policy from `users-net6` to any on `junos-smb`: over-open); `new-policy-no-log` (sloppy).
+
+**`campus-03-phone-ntp`** (difficulty 1). The phones need time from the NTP server 10.30.20.123 on udp/123. Hygiene: `noAny` all three.
+- Goal: 10.30.50.20 -> 10.30.20.123 udp/123 allow.
+- Guards: 10.30.50.20 -> 10.30.20.10 tcp/443 block; 10.30.50.20 -> 10.30.20.123 tcp/22 block; 10.30.10.20 -> 10.30.20.123 udp/123 block; 10.30.50.20 -> 10.30.20.60 udp/5060 allow.
+- Reference: an address for the server; a policy from `voice` to `servers`, `phones-net` to it, `junos-ntp`, permit.
+- Lazy: `phones-to-all-servers` (`phones-net` to `servers-net`, application any: over-open).
+
+**`campus-04-quarantine-user`** (difficulty 3). Workstation 10.30.10.99 is compromised. Cut it off from the servers, the printers and the internet, but leave DNS to 10.30.20.53 working so the remediation agent can resolve names.
+- Goals: 10.30.10.99 -> 10.30.20.10 tcp/443 block; 10.30.10.99 -> 10.30.20.30 tcp/445 block; 10.30.10.99 -> 10.30.20.40 tcp/443 block; 10.30.10.99 -> 198.51.100.9 tcp/443 block; 10.30.10.99 -> 10.30.40.9 tcp/9100 block.
+- Guards: 10.30.10.99 -> 10.30.20.53 udp/53 allow; 10.30.10.98 -> 10.30.20.10 tcp/443 allow; 10.30.10.98 -> 198.51.100.9 tcp/443 allow; 10.30.10.98 -> 10.30.40.9 tcp/9100 allow.
+- Reference: an address for the host; a deny policy in each of the three zone pairs, placed after `users-dns` in users-to-servers and before the permits elsewhere.
+- Lazy: `appended` (denies added last: broke); `blocked-dns-too` (deny placed first in users-to-servers: broke); `servers-only` (broke).
+
+**`campus-05-dns-over-tcp`** (difficulty 1). Large DNS answers fail because users can reach 10.30.20.53 on udp/53 only. Allow tcp/53 as well. Hygiene: `noAny` all three.
+- Goal: 10.30.10.20 -> 10.30.20.53 tcp/53 allow.
+- Guards: 10.30.10.20 -> 10.30.20.53 tcp/22 block; 10.30.10.20 -> 10.30.20.60 tcp/53 block; 10.30.50.20 -> 10.30.20.53 tcp/53 block; 10.30.10.20 -> 10.30.20.53 udp/53 allow.
+- Reference: `junos-dns-tcp` added to `users-dns`.
+- Lazy: `application-any` (over-open).
+
+**`campus-06-intranet-updates`** (difficulty 2). The intranet server (10.30.20.10) must fetch updates from 198.51.100.80 on tcp/443. Hygiene: `log: true`, `noAny` all three.
+- Goal: 10.30.20.10 -> 198.51.100.80 tcp/443 allow, `out: { sourceIp: '192.0.2.2' }`.
+- Guards: 10.30.20.30 -> 198.51.100.80 tcp/443 block; 10.30.20.10 -> 198.51.100.81 tcp/443 block; 10.30.20.10 -> 198.51.100.80 tcp/22 block; 10.30.20.53 -> 198.51.100.9 udp/53 allow.
+- Reference: an address for the update host; a policy from `servers` to `untrust`, `intranet` to it, `junos-https`, permit, log.
+- Lazy: `all-servers-any-destination` (over-open); `no-log` (sloppy).
+
 ## Task 10: README and CI
 
 Depends on everything else. Files: create `README.md`, `.github/workflows/test.yml`.
