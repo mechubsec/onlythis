@@ -46,8 +46,11 @@ const parseArguments = (raw) => {
   return nestedBeyond(parsed, DEPTH_LIMIT) ? undefined : parsed;
 };
 
-/** What the server sent for a text field, as text: an object could hide a secret in a property name. */
-const asText = (value) => (typeof value === 'string' ? value : value == null ? null : JSON.stringify(value));
+/** What the server sent for a text field, as text. A structure is scrubbed first: JSON escaping would hide a key. */
+const asText = (value, secrets) => {
+  if (typeof value === 'string') return value;
+  return value == null ? null : JSON.stringify(scrubDeep(value, (text) => scrub(text, secrets)));
+};
 
 /** A tool call as the transcript keeps it: parsed arguments, or the raw text when it is not JSON. */
 const transcribed = (call, secrets) => {
@@ -55,7 +58,7 @@ const transcribed = (call, secrets) => {
   const parsed = parseArguments(raw);
   // Scrubbed before the cut, so no half of a key survives it.
   const kept = typeof raw === 'string' ? scrub(raw, secrets).slice(0, OUTPUT_LIMIT) : raw;
-  return { name: asText(call?.function?.name), arguments: parsed === undefined ? kept : parsed };
+  return { name: asText(call?.function?.name, secrets), arguments: parsed === undefined ? kept : parsed };
 };
 
 /**
@@ -75,11 +78,12 @@ export const webUrl = (endpoint) => {
 const scrub = (text, secrets) => secrets.filter(Boolean).reduce((clean, secret) => clean.replaceAll(
   secret.host ? new RegExp(secret.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : secret, '[redacted]'), text);
 
-/** Property names only: the strings themselves are scrubbed as the record is copied. */
-const scrubNames = (value, clean) => {
-  if (Array.isArray(value)) return value.map((item) => scrubNames(item, clean));
+/** Clean every string and property name in a structure the server shaped. */
+const scrubDeep = (value, clean) => {
+  if (typeof value === 'string') return clean(value);
+  if (Array.isArray(value)) return value.map((item) => scrubDeep(item, clean));
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([name, item]) => [clean(name), scrubNames(item, clean)]));
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [clean(name), scrubDeep(item, clean)]));
 };
 
 const cut = (text) => (text.length > OUTPUT_LIMIT ? text.slice(0, OUTPUT_LIMIT - CUT_NOTE.length) + CUT_NOTE : text);
@@ -158,7 +162,9 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const keyLines = key?.split(/[\r\n]+/).map((line) => line.trim()) ?? [];
   // The URL as others write it: URL drops a default port, so an echo need not repeat it.
   const origins = url ? [{ host: `${url.origin}${url.pathname.replace(/\/+$/, '')}` }, { host: url.origin }] : [];
-  const address = [key, ...keyLines, endpoint, endpoint.replace(/\/+$/, ''), ...origins];
+  // A server that echoes the key inside JSON text echoes it escaped.
+  const escapedKey = key && JSON.stringify(key).slice(1, -1);
+  const address = [key, escapedKey, ...keyLines, endpoint, endpoint.replace(/\/+$/, ''), ...origins];
   // Errors quote the network, so they lose every form of the host.
   const errorSecrets = [...address, url && { host: url.host }, url && { host: url.hostname }];
   // The record keeps a bare hostname: a short one is also an ordinary word, such as dc.
@@ -222,7 +228,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       const toolCalls = message.tool_calls ?? [];
       record(message, {
         role: 'assistant',
-        content: asText(message.content),
+        content: asText(message.content, recordSecrets),
         ...(toolCalls.length && { toolCalls: toolCalls.map((call) => transcribed(call, recordSecrets)) }),
       });
       if (!toolCalls.length) {
@@ -239,7 +245,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
       for (const call of toolCalls) {
         const content = answer(call);
         record({ role: 'tool', tool_call_id: call?.id, content: cut(content) },
-          { role: 'tool', name: asText(call?.function?.name), content: storedResult(content, recordSecrets) });
+          { role: 'tool', name: asText(call?.function?.name, recordSecrets), content: storedResult(content, recordSecrets) });
       }
     }
   };
@@ -272,7 +278,7 @@ export async function runTicket(ticket, { endpoint, model, apiKey = null, maxTur
   const scrubbed = JSON.parse(JSON.stringify(run), (name, value) => {
     if (typeof value === 'string') return clean(value);
     // Parsed tool arguments can carry an echo in a property name; the record's own names stay.
-    return name === 'arguments' ? scrubNames(value, clean) : value;
+    return name === 'arguments' ? scrubDeep(value, clean) : value;
   });
   // The caller's own names are trusted and must stay usable.
   return { ...scrubbed, model, ticket: ticket.id, result: { ...scrubbed.result, ticket: ticket.id } };

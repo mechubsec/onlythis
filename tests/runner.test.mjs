@@ -267,6 +267,23 @@ test('content and names that are not strings are stored as text, so no key hides
   for (const result of [content, named]) assert.doesNotMatch(JSON.stringify(result), /sk-test/);
 });
 
+test('a key that JSON escapes is found in structures, error bodies and raw arguments', async () => {
+  const apiKey = 'private"key\\123';
+  const escaped = JSON.stringify(apiKey).slice(1, -1);
+  const echo = [{ type: 'text', text: apiKey, [apiKey]: 1 }];
+  const structured = await run(scripted(text(echo)).fetchImpl, { apiKey });
+  assert.equal(structured.transcript[1].content, '[{"type":"text","text":"[redacted]","[redacted]":1}]');
+  const failed = await run(async () => new Response(JSON.stringify({ error: apiKey }), { status: 401 }), { apiKey });
+  const unparsed = await run(scripted(calls(call('cli', `{"command":"${escaped}"`)), calls(done)).fetchImpl, { apiKey });
+  for (const result of [structured, failed, unparsed]) {
+    // Every string in the record, as a reader of the file gets it back.
+    JSON.parse(JSON.stringify(result), (name, value) => {
+      for (const part of [name, String(value)]) assert.ok(!part.includes(apiKey) && !part.includes(escaped), part);
+      return value;
+    });
+  }
+});
+
 test('an endpoint that is not http or https is never requested', async () => {
   for (const endpoint of ['file:///etc/passwd', 'not a url']) {
     let requests = 0;
