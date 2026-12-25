@@ -94,12 +94,16 @@ function policyEnd(tokens) {
 
 const applicationFields = (tokens) => (tokens[3] === 'term' ? 5 : 3);
 
+const destinationPool = (tokens) => tokens.slice(0, 4).join(' ') === 'security nat destination pool' && tokens[5] === 'address';
+
 /** One typed set path to the canonical paths it stores. */
 function expand(tokens) {
   const end = policyEnd(tokens);
   const split = (end && tokens[end] === 'match' && splitPairs(tokens, end + 1, MATCH_KEYS, true))
     || (tokens[0] === 'applications' && tokens[1] === 'application' && splitPairs(tokens, applicationFields(tokens), APP_KEYS, false));
   if (split) return split;
+  // Junos stores a pool's address and port as two statements; one line would lose the port on the next address.
+  if (destinationPool(tokens) && tokens.length === 9 && tokens[7] === 'port') return [tokens.slice(0, 7), [...tokens.slice(0, 6), 'port', tokens[8]]];
   const open = tokens.indexOf('[');
   const found = open > 0 && valuesAt(tokens, open);
   if (!found || found[1] !== tokens.length) return [tokens];
@@ -127,7 +131,9 @@ function replaces(tokens) {
   if (top !== 'security') return null;
   if (second === 'nat') {
     if (tokens[3] === 'rule-set' && tokens[5] === 'rule' && tokens[7] === 'then' && /^(source|destination|static)-nat$/.test(tokens[8])) return under(9);
-    return third === 'destination' && tokens[3] === 'pool' && tokens[5] === 'address' ? under(6) : null;
+    if (!destinationPool(tokens)) return null;
+    // Address and port are separate settings of one pool.
+    return (old) => under(6)(old) && (old[6] === 'port') === (tokens[6] === 'port');
   }
   return second === 'zones' && tokens[4] === 'screen' && tokens.length === 6 ? under(5) : null;
 }
@@ -230,8 +236,12 @@ export function checkConfig(configText, baseConfigText) {
     .flatMap((ruleSet) => ruleSet.rules)
     .filter((rule) => rule.then.pool && !(rule.then.pool in nat.pools))
     .map((rule) => `error: pool '${rule.then.pool}' is not defined (rule ${rule.name})`));
+  // The engine skips both, so the judged config would be narrower than what Junos runs.
+  const grouped = model.applyGroups.length || linesOf(configText).some((line) => line.startsWith('set groups '));
   return [
     ...[...unread].map((text) => `error: syntax error or statement not simulated: ${text}`),
+    ...(grouped ? ['error: groups and apply-groups are not simulated'] : []),
+    ...(policies.some(({ rule }) => rule.then.tunnel) ? ['error: permit tunnel is not simulated'] : []),
     ...policies.flatMap(({ rule, where }) => missingStatements(rule, where)),
     ...policies.flatMap(({ rule, from, to }) => undefinedReferences(model, rule, from, to)),
     ...pools,

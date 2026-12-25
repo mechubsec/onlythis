@@ -283,3 +283,33 @@ test('a policy with no action, and a global policy with an undefined address, fa
   run(global, 'set security policies global policy g match source-address ghost destination-address any application any', 'set security policies global policy g then deny');
   assert.ok(global.exec('commit check').output.includes("error: address 'ghost' is not defined (policy g)"));
 });
+
+test('groups and apply-groups fail commit', () => {
+  for (const command of ['set groups g security policies default-policy permit-all', 'set apply-groups g', 'set security apply-groups-except g']) {
+    const device = configuring();
+    run(device, command);
+    const result = device.exec('commit');
+    assert.equal(result.ok, false, command);
+    assert.ok(result.output.includes('error: groups and apply-groups are not simulated'), result.output);
+  }
+});
+
+test('a destination pool keeps its address and its port', () => {
+  const pool = 'set security nat destination pool web-server address';
+  const device = configuring();
+  run(device, `${pool} port 8443`);
+  assert.ok(device.candidate.includes(`${pool} 10.10.10.20/32\n${pool} port 8443\n`));
+  run(device, `${pool} port 9443`, `${pool} 10.10.10.21/32`);
+  assert.deepEqual(linesOf(device.candidate).filter((line) => line.startsWith(pool)).sort(), [`${pool} 10.10.10.21/32`, `${pool} port 9443`]);
+  run(device, `${pool} 10.10.10.22/32 port 80`, `${pool} 10.10.10.23/32`);
+  assert.deepEqual(linesOf(device.candidate).filter((line) => line.startsWith(pool)).sort(), [`${pool} 10.10.10.23/32`, `${pool} port 80`]);
+  run(device, 'commit check');
+});
+
+test('permit tunnel fails commit', () => {
+  const device = configuring();
+  run(device, `${PRINT} match source-address any destination-address any application any`, `${PRINT} then permit tunnel ipsec-vpn v`);
+  const result = device.exec('commit');
+  assert.equal(result.ok, false);
+  assert.ok(result.output.includes('error: permit tunnel is not simulated'), result.output);
+});
