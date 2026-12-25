@@ -60,9 +60,9 @@ test('two modules may declare the same top-level name', () => {
 
 test('the page has one script, pinned by hash, and no remote references', () => {
   const page = buildPlay();
-  const scripts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+  const scripts = [...page.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)];
   assert.equal(scripts.length, 1);
-  assert.equal(page.match(/<script/g).length, 1);
+  assert.equal(page.match(/<script\b/gi).length, 1);
   const hash = createHash('sha256').update(scripts[0][1]).digest('base64');
   const policy = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)[1];
   assert.equal(policy, `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`);
