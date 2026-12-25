@@ -70,7 +70,7 @@ export function start(document) {
       draft: '',
       line: '',
       transcript: [],
-      startedAt: new Date(),
+      startedAt: null,
       run: null,
     };
   }
@@ -189,12 +189,14 @@ export function start(document) {
     if (session.run) return;
     // Same call as the model runner, so the scores compare.
     const result = judge(ticket, sessionOf(session.device));
+    // Submitting without typing anything takes no time.
+    const startedAt = session.startedAt ?? new Date();
     session.run = {
       schema: 1,
       model: 'human',
       ticket: ticket.id,
-      startedAt: session.startedAt.toISOString(),
-      seconds: Math.round((Date.now() - session.startedAt) / 1000),
+      startedAt: startedAt.toISOString(),
+      seconds: Math.round((Date.now() - startedAt) / 1000),
       turns: session.transcript.length / 2,
       usage: { promptTokens: 0, completionTokens: 0 },
       error: null,
@@ -211,7 +213,11 @@ export function start(document) {
   function run(line) {
     const command = line.trim();
     session.back = 0;
-    if (command) session.typed.push(command);
+    if (command) {
+      // The clock starts at the first command, so reading and idle time before it do not count.
+      session.startedAt ??= new Date();
+      session.typed.push(command);
+    }
     if (command === 'clear') {
       session.log = [];
       log.replaceChildren();
