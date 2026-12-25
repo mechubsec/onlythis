@@ -72,3 +72,19 @@ test('the page has one script, pinned by hash, and no remote references', () => 
 test('the committed play.html is up to date', () => {
   assert.equal(readFileSync(root('play.html'), 'utf8'), buildPlay(), 'run: node build.mjs');
 });
+
+const shapesOf = (path) => new Function(`return ${/const SHAPES = (\{[\s\S]*?\n\});/.exec(readFileSync(root(path), 'utf8'))[1]};`)();
+
+test('both pages draw each verdict with the same shape, in the same order', () => {
+  const report = Object.entries(shapesOf('src/report/ui.js'));
+  const play = Object.entries(shapesOf('src/play/ui.js'));
+  // A person's run is never an error, so the play page stops one short.
+  assert.deepEqual(play, report.slice(0, -1));
+  assert.equal(report.at(-1)[0], 'error');
+});
+
+test('the play page says where to save a copied result', () => {
+  const page = buildPlay();
+  assert.ok(page.includes('results/human/${ticket.id}.json'));
+  assert.ok(page.includes('onlythis report'));
+});

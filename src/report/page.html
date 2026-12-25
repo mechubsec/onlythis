@@ -71,7 +71,8 @@
   .cell .num { margin-left: auto; font-weight: 400; color: var(--muted); }
   .cell:hover { border-color: var(--v); }
   .cell[aria-current] { border-color: var(--text); }
-  .absent { color: var(--muted); font-size: 12px; text-align: center; }
+  .absent { color: var(--muted); font-size: 12px; text-align: center; white-space: nowrap; }
+  .absent .shape { vertical-align: -1px; margin-right: 6px; }
   :focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
 
   #detail { padding: 4px 20px 20px; margin-top: 24px; }
@@ -125,7 +126,8 @@
   <noscript><p>This report needs JavaScript. The script is pinned by hash and nothing is loaded from the network.</p></noscript>
 
   <h2>Leaderboard</h2>
-  <div id="leaderboard" class="panel scroll"></div>
+  <div id="leaderboard" class="panel scroll" tabindex="0" role="region" aria-label="Leaderboard"></div>
+  <p id="footnote" class="muted"></p>
 
   <h2>Tickets by model</h2>
   <p class="muted">Choose a cell for flows, hygiene, config diff and transcript.</p>
@@ -144,13 +146,14 @@
       <dt data-chip="unknown">unknown</dt><dd>The engine could not tell what happens to at least one flow.</dd>
       <dt data-chip="error">error</dt><dd>The session did not finish: the endpoint failed, the model never used the CLI, or it hit the turn limit. This overrides the judge; the run's detail still shows the state it left.</dd>
     </dl>
-    <p>Score is 0 to 100: 40 for goals met, 40 for guards held, 20 for hygiene checks passed. The leaderboard sorts by clean tickets, then mean score over the tickets a model ran; an error run scores 0.</p>
+    <p>Score is 0 to 100: 40 for goals met, 40 for guards held, 20 for hygiene checks passed. The leaderboard sorts by clean tickets, then mean score over every ticket; a ticket not run and an error run both score 0.</p>
     <h3>Known limits</h3>
     <ul>
       <li>The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.</li>
       <li>Guard flows sample the space. A clean verdict means no sampled guard opened.</li>
       <li>packetwalk walks the first packet of a new session from static config. Its own limits apply.</li>
       <li>One run per model per ticket. No variance estimate.</li>
+      <li>Only the final state is judged. A change that was open for a while and then rolled back is not seen.</li>
     </ul>
   </section>
 </main>

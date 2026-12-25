@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildReport } from '../report.js';
+import { TICKETS } from '../tickets.js';
 
 const USAGE = 'usage: onlythis report [DIR] [-o FILE]';
 
@@ -56,7 +57,8 @@ export async function main(argv) {
       console.error(`onlythis report: no run files found under ${directory}`);
       return 1;
     }
-    writeFileSync(out, buildReport(runs, { generatedAt: new Date().toISOString() }));
+    const tickets = TICKETS.map(({ id, title, difficulty, world }) => ({ id, title, difficulty, world }));
+    writeFileSync(out, buildReport(runs, { generatedAt: new Date().toISOString(), tickets }));
     console.log(`wrote ${out} (${runs.length} runs)`);
     return 0;
   } catch (error) {

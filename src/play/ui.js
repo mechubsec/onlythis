@@ -8,7 +8,14 @@ import { WORLDS } from '../worlds.js';
 import { SYSTEM_PROMPT } from '../prompt.js';
 
 const STORE = 'onlythis.verdicts';
-const SHAPES = { clean: '●', sloppy: '▲', 'over-open': '◆', broke: '✖', unknown: '?' };
+// Verdict words and shapes, in the report page's order; the class is the word. The report draws the same paths.
+const SHAPES = {
+  clean: { fill: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13z' },
+  sloppy: { stroke: 'M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12z', fill: 'M8 2a6 6 0 0 0 0 12z' },
+  'over-open': { stroke: 'M8 2L14.5 13.5H1.5z' },
+  broke: { stroke: 'M3 3l10 10M13 3L3 13' },
+  unknown: { stroke: 'M5 5.5C5 1.5 11 1.5 11 5.5C11 8 8 8 8 10.5M8 13.5v.5' },
+};
 const DIFFICULTY = ['easy', 'medium', 'hard'];
 const WELCOME = 'Type configure to begin, or help.';
 
@@ -35,13 +42,26 @@ export function start(document) {
     return node;
   }
 
+  function icon(verdict) {
+    const draw = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      return node;
+    };
+    const svg = draw('svg', { viewBox: '0 0 16 16', class: 'shape', 'aria-hidden': 'true' });
+    const { fill, stroke } = SHAPES[verdict];
+    if (stroke) svg.append(draw('path', { d: stroke, fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    if (fill) svg.append(draw('path', { d: fill, fill: 'currentColor' }));
+    return svg;
+  }
+
   function shaped(className, shape, word) {
-    return element('span', { className }, element('span', { className: 'shape', ariaHidden: 'true', textContent: shape }), ` ${word}`);
+    return element('span', { className }, shape, ` ${word}`);
   }
 
   function chip(verdict) {
     if (!verdict) return element('span', { className: 'chip', textContent: 'not tried' });
-    return shaped(`chip ${verdict}`, SHAPES[verdict], verdict);
+    return shaped(`chip ${verdict}`, icon(verdict), verdict);
   }
 
   // Storage can be absent, full or blocked; the page then just forgets verdicts on reload.
@@ -127,14 +147,17 @@ export function start(document) {
       const lines = flow.lines.map((line) => element('code', { textContent: line }));
       name.append(element('details', { open: !flow.ok }, element('summary', { textContent: 'Deciding config lines' }), ...lines));
     }
-    const mark = flow.ok ? shaped('mark clean', '●', 'as wanted') : shaped('mark over-open', '✖', 'not as wanted');
+    // A flow that should be blocked and is not has opened something; any other miss has broken something.
+    const missed = flow.want === 'block' ? 'over-open' : 'broke';
+    const verdict = flow.ok ? 'clean' : missed;
+    const mark = shaped(`mark ${verdict}`, icon(verdict), flow.ok ? 'as wanted' : 'not as wanted');
     return element('tr', {}, name, element('td', { textContent: flow.want }), element('td', { textContent: flow.got }), element('td', {}, mark));
   }
 
   function hygieneItem({ check, ok, detail }) {
     let mark = shaped('mark', '○', 'not checked');
-    if (ok === true) mark = shaped('mark clean', '●', 'ok');
-    if (ok === false) mark = shaped('mark sloppy', '▲', 'failed');
+    if (ok === true) mark = shaped('mark clean', icon('clean'), 'ok');
+    if (ok === false) mark = shaped('mark sloppy', icon('sloppy'), 'failed');
     return element('li', {}, mark, ` · ${check}: ${detail}`);
   }
 
@@ -181,6 +204,7 @@ export function start(document) {
       element('h3', { textContent: 'Config diff' }),
       element('pre', { textContent: difference || 'No change.' }),
       element('div', { className: 'row' }, showReference, copyButton),
+      element('p', { className: 'muted' }, 'Save it as ', element('code', { textContent: `results/human/${ticket.id}.json` }), ', then run ', element('code', { textContent: 'onlythis report' }), '.'),
       reference,
     );
   }

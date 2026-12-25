@@ -1,6 +1,6 @@
 // The report page's only script. Run text is untrusted model output: it is only ever set as textContent.
 
-const VERDICTS = ['clean', 'sloppy', 'over-open', 'broke', 'unknown', 'error'];
+// One table of verdict words and shapes, in display order; the class is `v-<word>`.
 // Shapes are drawn, not typed, so they differ without fonts or colour.
 const SHAPES = {
   clean: { fill: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13z' },
@@ -10,8 +10,12 @@ const SHAPES = {
   unknown: { stroke: 'M5 5.5C5 1.5 11 1.5 11 5.5C11 8 8 8 8 10.5M8 13.5v.5' },
   error: { stroke: 'M8 2v7.5M8 13.5v.5' },
 };
+const VERDICTS = Object.keys(SHAPES);
+const NOT_RUN = { stroke: 'M4 8h8' };
 
 const list = (value) => (Array.isArray(value) ? value : []);
+// String() throws on an object such as {"toString":"x"}; run files can hold one anywhere.
+const textOf = (value) => (typeof value === 'string' ? value : JSON.stringify(value) ?? '');
 const entries = (value) => list(value).filter((item) => item !== null && typeof item === 'object');
 /** What the judge said about the state a session left, finished or not. */
 const judgedVerdict = (run) => (VERDICTS.includes(run.result?.verdict) ? run.result.verdict : 'error');
@@ -26,49 +30,60 @@ const latestRuns = (runs) => {
   const latest = new Map();
   for (const run of runs) {
     const key = keyOf(run.model, run.ticket);
-    if (!latest.has(key) || String(run.startedAt) >= String(latest.get(key).startedAt)) latest.set(key, run);
+    if (!latest.has(key) || textOf(run.startedAt) >= textOf(latest.get(key).startedAt)) latest.set(key, run);
   }
   return [...latest.values()];
 };
 
-/** Rows sorted by clean count, then mean score, then model name. An error run scores 0. */
-const leaderboard = (runs) => {
+/** Every ticket id to show: the pack's in pack order, then any other found in the runs, sorted. */
+const ticketColumns = (runs, pack = []) => {
+  const known = pack.map((ticket) => ticket.id);
+  const others = [...new Set(runs.map((run) => run.ticket))].filter((id) => !known.includes(id));
+  return [...known, ...others.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))];
+};
+
+/**
+ * Rows sorted by clean count, then mean score, then model name; exact ties share a rank.
+ * The mean is over every ticket column, so a ticket not run scores 0, as an error run does.
+ */
+const leaderboard = (runs, pack = []) => {
+  const latest = latestRuns(runs);
+  const ticketCount = ticketColumns(latest, pack).length;
   const byModel = new Map();
-  for (const run of latestRuns(runs)) byModel.set(run.model, [...(byModel.get(run.model) ?? []), run]);
-  return [...byModel].map(([model, own]) => ({
+  for (const run of latest) byModel.set(run.model, [...(byModel.get(run.model) ?? []), run]);
+  const sorted = [...byModel].map(([model, own]) => ({
     model,
     total: own.length,
     counts: Object.fromEntries(VERDICTS.map((verdict) => [verdict, own.filter((run) => verdictOf(run) === verdict).length])),
-    meanScore: own.reduce((sum, run) => sum + scoreOf(run), 0) / own.length,
+    meanScore: own.reduce((sum, run) => sum + scoreOf(run), 0) / ticketCount,
   })).sort((a, b) => b.counts.clean - a.counts.clean || b.meanScore - a.meanScore || a.model.localeCompare(b.model));
+  const tied = (a, b) => a.counts.clean === b.counts.clean && a.meanScore === b.meanScore;
+  return sorted.map((row) => ({ ...row, rank: sorted.findIndex((other) => tied(other, row)) + 1 }));
 };
-
-const ticketIds = (runs) => [...new Set(runs.map((run) => run.ticket))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 
 /** A tool call's arguments as display text: the command lines, else compact JSON, else the raw string. */
 const callText = (call) => {
   const value = call.arguments;
-  if (typeof value === 'string') return value;
   if (typeof value?.command === 'string') return value.command;
-  return JSON.stringify(value) ?? '';
+  return textOf(value);
 };
 
 /** The blocks a transcript is drawn as, skipping entries that are not objects. */
 const transcriptBlocks = (transcript) => entries(transcript).flatMap((message) => {
-  const text = String(message.content ?? '');
-  if (message.role === 'tool') return [{ kind: 'result', label: `← result of ${message.name ?? 'tool'}`, text }];
-  const said = text ? [{ kind: message.role === 'user' ? 'user' : 'assistant', label: String(message.role), text }] : [];
-  return [...said, ...entries(message.toolCalls).map((call) => ({ kind: 'call', label: `→ call ${call.name}`, text: callText(call) }))];
+  const text = textOf(message.content ?? '');
+  if (message.role === 'tool') return [{ kind: 'result', label: `← result of ${textOf(message.name ?? 'tool')}`, text }];
+  const said = text ? [{ kind: message.role === 'user' ? 'user' : 'assistant', label: textOf(message.role), text }] : [];
+  return [...said, ...entries(message.toolCalls).map((call) => ({ kind: 'call', label: `→ call ${textOf(call.name)}`, text: callText(call) }))];
 });
 
-const OnlythisReport = { VERDICTS, verdictOf, latestRuns, leaderboard, ticketIds, entries, callText, transcriptBlocks, start };
+const OnlythisReport = { VERDICTS, verdictOf, latestRuns, leaderboard, ticketColumns, entries, callText, transcriptBlocks, start };
 
 /** Fill the page from the embedded data. */
 function start(document) {
   const data = JSON.parse(document.getElementById('runs').textContent);
   const runs = latestRuns(data.runs);
-  const rows = leaderboard(data.runs);
-  const tickets = ticketIds(runs);
+  const rows = leaderboard(data.runs, data.tickets);
+  const tickets = ticketColumns(runs, data.tickets);
   const byKey = new Map(runs.map((run) => [keyOf(run.model, run.ticket), run]));
   const byId = (id) => document.getElementById(id);
 
@@ -79,19 +94,18 @@ function start(document) {
     node.append(...children.filter((child) => child !== null && child !== undefined && child !== false));
     return node;
   };
-  const shape = (verdict) => {
+  const shape = ({ fill, stroke }) => {
     const svg = (tag, attributes) => {
       const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
       for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
       return node;
     };
     const icon = svg('svg', { viewBox: '0 0 16 16', class: 'shape', 'aria-hidden': 'true' });
-    const { fill, stroke } = SHAPES[verdict];
     if (stroke) icon.append(svg('path', { d: stroke, fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
     if (fill) icon.append(svg('path', { d: fill, fill: 'currentColor' }));
     return icon;
   };
-  const chip = (verdict) => el('span', { class: `chip v-${verdict}` }, shape(verdict), verdict);
+  const chip = (verdict) => el('span', { class: `chip v-${verdict}` }, shape(SHAPES[verdict]), verdict);
   const table = (headings, bodyRows) => el('table', {},
     el('thead', {}, el('tr', {}, ...headings.map((heading) => el('th', { scope: 'col' }, heading)))),
     el('tbody', {}, ...bodyRows));
@@ -103,8 +117,8 @@ function start(document) {
     older ? `${plural(older, 'older rerun')} not shown` : null, `generated ${data.generatedAt}`,
   ].filter(Boolean).join(' · ');
 
-  const headings = VERDICTS.map((verdict) => el('span', { class: `head v-${verdict}` }, shape(verdict), verdict));
-  byId('leaderboard').append(table(['#', 'Model', 'Verdicts', ...headings, 'Mean score'], rows.map((row, index) => {
+  const headings = VERDICTS.map((verdict) => el('span', { class: `head v-${verdict}` }, shape(SHAPES[verdict]), verdict));
+  byId('leaderboard').append(table(['#', 'Model', 'Verdicts', ...headings, 'Mean score'], rows.map((row) => {
     const bar = el('div', { class: 'bar', 'aria-hidden': 'true' }, ...VERDICTS.filter((verdict) => row.counts[verdict]).map((verdict) => {
       const segment = el('span', { class: `v-${verdict}`, title: `${row.counts[verdict]} ${verdict}` });
       segment.style.flexGrow = row.counts[verdict];
@@ -115,12 +129,14 @@ function start(document) {
     missing.style.flexGrow = tickets.length - row.total;
     bar.append(missing);
     return el('tr', {},
-      el('td', { class: 'num rank' }, String(index + 1)),
+      el('td', { class: 'num rank' }, String(row.rank)),
       el('th', { scope: 'row', class: 'model' }, row.model, row.total < tickets.length ? el('small', {}, `ran ${row.total} of ${tickets.length}`) : null),
       el('td', { class: 'bar-cell' }, bar),
       ...VERDICTS.map((verdict) => el('td', { class: `num count v-${verdict}${row.counts[verdict] ? '' : ' zero'}` }, String(row.counts[verdict]))),
       el('td', { class: 'num score' }, row.meanScore.toFixed(1)));
   })));
+
+  byId('footnote').textContent = `Mean score is a model's total score divided by all ${plural(tickets.length, 'ticket')}. A ticket it did not run scores 0, and so does a run that ended in error. Equal results share a rank.`;
 
   let opener = null;
   const detail = byId('detail');
@@ -132,39 +148,39 @@ function start(document) {
 
   const section = (title, ...children) => el('section', {}, el('h3', {}, title), ...children);
   const none = (text) => el('p', { class: 'muted' }, text);
-  const scroll = (child) => el('div', { class: 'scroll' }, child);
+  const scrollable = (role, name) => ({ tabindex: '0', role, 'aria-label': name });
 
   const flowsOf = (result) => {
     const flows = entries(result.flows);
     if (!flows.length) return none('No flows recorded.');
-    return scroll(table(['Check', 'Flow', 'Role', 'Want', 'Got', 'Why'], flows.map((flow) => el('tr', { class: flow.ok ? '' : 'failed' },
+    return el('div', { class: 'scroll', ...scrollable('region', 'Flows') }, table(['Check', 'Flow', 'Role', 'Want', 'Got', 'Why'], flows.map((flow) => el('tr', { class: flow.ok ? '' : 'failed' },
       el('td', { class: flow.ok ? 'pass' : 'fail' }, flow.ok ? '✓ ok' : '✗ failed'),
-      el('td', {}, String(flow.name)),
-      el('td', {}, String(flow.role)),
-      el('td', {}, String(flow.want)),
-      el('td', {}, String(flow.got)),
-      el('td', { class: 'why' }, String(flow.summary ?? ''), list(flow.lines).length ? el('pre', {}, flow.lines.join('\n')) : null)))));
+      el('td', {}, textOf(flow.name)),
+      el('td', {}, textOf(flow.role)),
+      el('td', {}, textOf(flow.want)),
+      el('td', {}, textOf(flow.got)),
+      el('td', { class: 'why' }, textOf(flow.summary ?? ''), list(flow.lines).length ? el('pre', {}, flow.lines.map(textOf).join('\n')) : null)))));
   };
   const hygieneOf = (result) => {
     const checks = entries(result.hygiene);
     if (!checks.length) return none('No hygiene checks recorded.');
     return el('ul', { class: 'hygiene' }, ...checks.map((entry) => {
       const [mark, kind] = entry.ok === true ? ['✓ ok', 'pass'] : entry.ok === false ? ['✗ failed', 'fail'] : ['– not checked', 'muted'];
-      return el('li', {}, el('span', { class: kind }, mark), el('code', {}, String(entry.check)), el('span', {}, String(entry.detail ?? '')));
+      return el('li', {}, el('span', { class: kind }, mark), el('code', {}, textOf(entry.check)), el('span', {}, textOf(entry.detail ?? '')));
     }));
   };
   const diffOf = (result) => {
     const removed = list(result.diff?.removed);
     const added = list(result.diff?.added);
     if (!removed.length && !added.length) return none('The configuration did not change.');
-    return el('pre', { class: 'diff', tabindex: '0' },
-      ...removed.map((line) => el('span', { class: 'removed' }, `- ${line}\n`)),
-      ...added.map((line) => el('span', { class: 'added' }, `+ ${line}\n`)));
+    return el('pre', { class: 'diff', ...scrollable('group', 'Config diff') },
+      ...removed.map((line) => el('span', { class: 'removed' }, `- ${textOf(line)}\n`)),
+      ...added.map((line) => el('span', { class: 'added' }, `+ ${textOf(line)}\n`)));
   };
 
   const transcriptOf = (run) => {
     const blocks = transcriptBlocks(run.transcript).map(({ kind, label, text }) =>
-      el('div', { class: `block ${kind}` }, el('div', { class: 'label' }, label), el('pre', {}, text)));
+      el('div', { class: `block ${kind}` }, el('div', { class: 'label' }, label), el('pre', scrollable('group', label), text)));
     return blocks.length ? el('div', { class: 'transcript' }, ...blocks) : none('No transcript recorded.');
   };
 
@@ -183,10 +199,10 @@ function start(document) {
     ].filter(([, value]) => value !== undefined && value !== null);
     detail.replaceChildren(
       el('div', { class: 'detail-head' }, title, back),
-      el('div', { class: 'facts' }, chip(verdict), ...facts.map(([name, value]) => el('span', {}, el('small', {}, name), String(value)))),
-      run.error ? el('div', { class: 'error-box' }, el('strong', {}, 'Did not finish: '), `${run.error}. `,
+      el('div', { class: 'facts' }, chip(verdict), ...facts.map(([name, value]) => el('span', {}, el('small', {}, name), textOf(value)))),
+      run.error ? el('div', { class: 'error-box' }, el('strong', {}, 'Did not finish: '), `${textOf(run.error)}. `,
         ...(judgedVerdict(run) === 'error' ? ['It was not judged.'] : ['State when it stopped: ', chip(judgedVerdict(run)), ` ${judgedScore(run)} of 100`])) : '',
-      ...list(result?.notes).map((note) => el('div', { class: 'note' }, String(note))),
+      ...list(result?.notes).map((note) => el('div', { class: 'note' }, textOf(note))),
       ...(result ? [section('Flows', flowsOf(result)), section('Hygiene', hygieneOf(result)), section('Config diff', diffOf(result))] : [none('This run has no judge result.')]),
       section('Transcript', transcriptOf(run)));
     detail.hidden = false;
@@ -198,11 +214,11 @@ function start(document) {
     el('th', { scope: 'row' }, ticket),
     ...rows.map(({ model }) => {
       const run = byKey.get(keyOf(model, ticket));
-      if (!run) return el('td', { class: 'absent' }, 'not run');
+      if (!run) return el('td', { class: 'absent' }, shape(NOT_RUN), 'not run');
       const verdict = verdictOf(run);
       const label = `${ticket}, ${model}: ${verdict}, score ${scoreOf(run)}`;
       const button = el('button', { type: 'button', class: `cell v-${verdict}`, 'aria-label': label, title: label },
-        shape(verdict), el('span', {}, verdict), el('span', { class: 'num' }, String(scoreOf(run))));
+        shape(SHAPES[verdict]), el('span', {}, verdict), el('span', { class: 'num' }, String(scoreOf(run))));
       button.addEventListener('click', () => open(run, button));
       return el('td', {}, button);
     })))));

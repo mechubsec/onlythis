@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildReport } from '../src/report.js';
 import { main } from '../src/cli/report.js';
+import { TICKETS } from '../src/tickets.js';
 
 const HOSTILE = '</script><script>alert(1)</script> <img src=x onerror=alert(1)> <!--<script> __SCRIPT__ $&';
 
@@ -110,7 +111,49 @@ test('the known limits are on the page', () => {
     'Guard flows sample the space. A clean verdict means no sampled guard opened.',
     'packetwalk walks the first packet of a new session from static config. Its own limits apply.',
     'One run per model per ticket. No variance estimate.',
+    'Only the final state is judged. A change that was open for a while and then rolled back is not seen.',
   ]) assert.ok(html.includes(sentence), sentence);
+});
+
+const PACK = ['t5', 't1', 't2', 't3', 't4', 't6'].map((id) => ({ id }));
+
+test('ticket columns are the pack in pack order, then unknown ids sorted', () => {
+  const { ticketColumns } = helpers();
+  assert.deepEqual(ticketColumns([run('a', 'z10', 'clean', 100), run('a', 't2', 'clean', 100), run('a', 'z9', 'clean', 100)], PACK),
+    ['t5', 't1', 't2', 't3', 't4', 't6', 'z9', 'z10']);
+});
+
+test('a ticket not run scores 0, so one easy ticket does not outrank five of six', () => {
+  const { leaderboard } = helpers();
+  const rows = leaderboard([
+    run('one', 't1', 'clean', 100),
+    ...['t1', 't2', 't3', 't4', 't5'].map((id) => run('five', id, id === 't1' ? 'clean' : 'broke', 80)),
+  ], PACK);
+  assert.deepEqual(rows.map((row) => row.model), ['five', 'one']);
+  assert.equal(rows[1].meanScore, 100 / 6);
+  assert.equal(rows[1].total, 1);
+  assert.equal(Object.values(rows[1].counts).reduce((sum, count) => sum + count), 1);
+});
+
+test('exact ties share a rank', () => {
+  const { leaderboard } = helpers();
+  const rows = leaderboard([run('d', 't', 'broke', 10), run('b', 't', 'broke', 90), run('a', 't', 'broke', 90), run('c', 't', 'clean', 100)]);
+  assert.deepEqual(rows.map((row) => [row.model, row.rank]), [['c', 1], ['a', 2], ['b', 2], ['d', 4]]);
+});
+
+test('non-string content and names are shown as JSON, not thrown on', () => {
+  const { transcriptBlocks, latestRuns } = helpers();
+  const bad = { toString: 'x' };
+  const blocks = transcriptBlocks([
+    { role: bad, content: bad, toolCalls: [{ name: bad, arguments: '' }] },
+    { role: 'tool', name: bad, content: bad },
+  ]);
+  assert.deepEqual(blocks.map((block) => [block.label, block.text]), [
+    ['{"toString":"x"}', '{"toString":"x"}'],
+    ['→ call {"toString":"x"}', ''],
+    ['← result of {"toString":"x"}', '{"toString":"x"}'],
+  ]);
+  assert.equal(latestRuns([run('a', 't', 'clean', 1, { startedAt: bad }), run('a', 't', 'clean', 2, { startedAt: bad })]).length, 1);
 });
 
 const scratch = (t) => {
@@ -136,7 +179,9 @@ test('cli reads one level of model folders and skips bad files with a warning', 
   writeFileSync(join(directory, 'beta', 'null.json'), 'null');
   const out = join(directory, 'out.html');
   assert.equal(await main([directory, '-o', out]), 0);
-  assert.equal(dataOf(readFileSync(out, 'utf8')).runs.length, RUNS.length);
+  const data = dataOf(readFileSync(out, 'utf8'));
+  assert.equal(data.runs.length, RUNS.length);
+  assert.deepEqual(data.tickets, TICKETS.map(({ id, title, difficulty, world }) => ({ id, title, difficulty, world })));
   const warnings = warn.mock.calls.map((call) => call.arguments[0]).join('\n');
   for (const name of ['junk.json', 'old.json', 'null.json']) assert.ok(warnings.includes(name), name);
   assert.equal(warn.mock.callCount(), 3);
