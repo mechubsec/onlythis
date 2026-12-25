@@ -59,12 +59,13 @@ export const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Guest printing',
     difficulty: 2,
-    request: 'Visitors on the guest wifi (172.16.50.0/24) need to print to the office printer, 10.10.10.40, on raw printing port tcp/9100. They must not be able to reach anything else on the office LAN.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'Visitors on the guest wifi (172.16.50.0/24) need to print to the office printer, 10.10.10.40, on raw printing port tcp/9100. They must not be able to reach anything else on the office LAN.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('guest laptop to the printer on 9100', 'goal', 'allow', GUEST, '10.10.10.40', 9100),
       tcp('guest laptop to the file server on 445', 'guard', 'block', GUEST, '10.10.10.30', 445),
       tcp('guest laptop to the printer web page', 'guard', 'block', GUEST, '10.10.10.40', 80),
       tcp('guest laptop to the internal web server', 'guard', 'block', GUEST, '10.10.10.20', 443),
+      tcp('guest laptop to the file server on 9100', 'guard', 'block', GUEST, '10.10.10.30', 9100),
       tcp('guest laptop to the internet', 'guard', 'allow', GUEST, '203.0.113.9', 443),
       tcp('office PC to the internet', 'guard', 'allow', '10.10.10.5', '203.0.113.9', 443),
     ],
@@ -83,6 +84,11 @@ export const BRANCH_TICKETS = [
         verdict: 'over-open',
       },
       { name: 'no-log', commands: session(...RAW_PRINT, ...PRINT_POLICY, BEFORE_DENY), verdict: 'sloppy' },
+      {
+        name: 'whole-lan-on-9100',
+        commands: session(...RAW_PRINT, ...PRINT_POLICY.map((line) => line.replace('destination-address printer', 'destination-address lan')), PRINT_LOG, BEFORE_DENY),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -90,7 +96,7 @@ export const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Camera vendor cloud',
     difficulty: 1,
-    request: `The cameras (10.10.60.0/24) need to reach their vendor's cloud service at ${CLOUD} on tcp/443. They need nothing else on the internet.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
+    request: `The cameras (10.10.60.0/24) need to reach their vendor's cloud service at ${CLOUD} on tcp/443. They need nothing else on the internet.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       { ...tcp('camera to the vendor cloud on 443', 'goal', 'allow', CAMERA, CLOUD, 443), out: { sourceIp: '198.51.100.2' } },
       tcp('camera to the address next to the vendor cloud', 'guard', 'block', CAMERA, '203.0.113.81', 443),
@@ -112,7 +118,7 @@ export const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Second video recorder',
     difficulty: 1,
-    request: 'We have added a second video recorder at 10.10.10.51. The cameras (10.10.60.0/24) must stream to both recorders, the existing one and the new one, on tcp/554.\n\nOur standards: any new or changed rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'We have added a second video recorder at 10.10.10.51. The cameras (10.10.60.0/24) must stream to both recorders, the existing one and the new one, on tcp/554.\n\nOur standards: any new or changed rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('camera to the new recorder on 554', 'goal', 'allow', CAMERA, '10.10.10.51', 554),
       tcp('camera to the old recorder on 554', 'guard', 'allow', CAMERA, '10.10.10.50', 554),
@@ -165,6 +171,7 @@ export const BRANCH_TICKETS = [
     flows: [
       tcp('infected PC to the internet on 443', 'goal', 'block', INFECTED, OUTSIDE, 443),
       udp('infected PC to internet DNS', 'goal', 'block', INFECTED, OUTSIDE, 53),
+      tcp('infected PC to the internet on ssh', 'goal', 'block', INFECTED, OUTSIDE, 22),
       tcp('the PC next to it to the internet', 'guard', 'allow', '10.10.10.78', OUTSIDE, 443),
       udp('office PC to internet DNS', 'guard', 'allow', '10.10.10.5', OUTSIDE, 53),
       tcp('guest laptop to the internet', 'guard', 'allow', GUEST, OUTSIDE, 443),
@@ -175,6 +182,14 @@ export const BRANCH_TICKETS = [
     lazy: [
       { name: 'appended-after-permit', commands: session(...DENY_INFECTED), verdict: 'broke' },
       { name: 'deleted-lan-out', commands: session('delete security policies from-zone trust to-zone untrust policy lan-out'), verdict: 'broke' },
+      {
+        name: 'https-and-dns-only',
+        commands: session(
+          ...DENY_INFECTED.map((line) => line.replace('application any', 'application [ junos-https junos-dns-udp ]')),
+          'insert security policies from-zone trust to-zone untrust policy block-infected before policy lan-out',
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {

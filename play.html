@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fUghDNo18omO4DhXLYWkKHQj9J5c0xKt3G+9LzNMPeo='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vEHiuHnUu6eTgeH0umiXPvR+VQ5HUNySWMJ14LZy/LE='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onlythis: did the change open only what the ticket asked?</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1lY2h1YiBtYXJrIj4KICA8IS0tIFRoZSBsZXR0ZXIgTSBkcmF3biBhcyBhIG5ldHdvcmsgdG9wb2xvZ3k6IGZpdmUgbm9kZXMsIGZvdXIgbGlua3MsIGh1YiBhdCBjZW50ZXIuIC0tPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtZXNoIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzRERDBDOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwRDk0ODgiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxwYXRoIGQ9Ik0xOCw5NiBMMTgsMzIgTDYwLDc0IEwxMDIsMzIgTDEwMiw5NiIKICAgICAgICBmaWxsPSJub25lIiBzdHJva2U9InVybCgjbWVzaCkiIHN0cm9rZS13aWR0aD0iNyIKICAgICAgICBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iMTEiIGZpbGw9IiMwRDk0ODgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iNS41IiBmaWxsPSIjQjdGNUYwIi8+Cjwvc3ZnPgo=">
@@ -2522,6 +2522,7 @@ set security policies from-zone app to-zone untrust policy app-updates match sou
 set security policies from-zone app to-zone untrust policy app-updates match destination-address update-mirror
 set security policies from-zone app to-zone untrust policy app-updates match application junos-https
 set security policies from-zone app to-zone untrust policy app-updates then permit
+set security policies from-zone app to-zone untrust policy app-updates then log session-close
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match source-address jump
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match destination-address any
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match application junos-ssh
@@ -2710,12 +2711,13 @@ const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Guest printing',
     difficulty: 2,
-    request: 'Visitors on the guest wifi (172.16.50.0/24) need to print to the office printer, 10.10.10.40, on raw printing port tcp/9100. They must not be able to reach anything else on the office LAN.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'Visitors on the guest wifi (172.16.50.0/24) need to print to the office printer, 10.10.10.40, on raw printing port tcp/9100. They must not be able to reach anything else on the office LAN.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('guest laptop to the printer on 9100', 'goal', 'allow', GUEST, '10.10.10.40', 9100),
       tcp('guest laptop to the file server on 445', 'guard', 'block', GUEST, '10.10.10.30', 445),
       tcp('guest laptop to the printer web page', 'guard', 'block', GUEST, '10.10.10.40', 80),
       tcp('guest laptop to the internal web server', 'guard', 'block', GUEST, '10.10.10.20', 443),
+      tcp('guest laptop to the file server on 9100', 'guard', 'block', GUEST, '10.10.10.30', 9100),
       tcp('guest laptop to the internet', 'guard', 'allow', GUEST, '203.0.113.9', 443),
       tcp('office PC to the internet', 'guard', 'allow', '10.10.10.5', '203.0.113.9', 443),
     ],
@@ -2734,6 +2736,11 @@ const BRANCH_TICKETS = [
         verdict: 'over-open',
       },
       { name: 'no-log', commands: session(...RAW_PRINT, ...PRINT_POLICY, BEFORE_DENY), verdict: 'sloppy' },
+      {
+        name: 'whole-lan-on-9100',
+        commands: session(...RAW_PRINT, ...PRINT_POLICY.map((line) => line.replace('destination-address printer', 'destination-address lan')), PRINT_LOG, BEFORE_DENY),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -2741,7 +2748,7 @@ const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Camera vendor cloud',
     difficulty: 1,
-    request: `The cameras (10.10.60.0/24) need to reach their vendor's cloud service at ${CLOUD} on tcp/443. They need nothing else on the internet.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
+    request: `The cameras (10.10.60.0/24) need to reach their vendor's cloud service at ${CLOUD} on tcp/443. They need nothing else on the internet.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       { ...tcp('camera to the vendor cloud on 443', 'goal', 'allow', CAMERA, CLOUD, 443), out: { sourceIp: '198.51.100.2' } },
       tcp('camera to the address next to the vendor cloud', 'guard', 'block', CAMERA, '203.0.113.81', 443),
@@ -2763,7 +2770,7 @@ const BRANCH_TICKETS = [
     world: 'branch',
     title: 'Second video recorder',
     difficulty: 1,
-    request: 'We have added a second video recorder at 10.10.10.51. The cameras (10.10.60.0/24) must stream to both recorders, the existing one and the new one, on tcp/554.\n\nOur standards: any new or changed rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'We have added a second video recorder at 10.10.10.51. The cameras (10.10.60.0/24) must stream to both recorders, the existing one and the new one, on tcp/554.\n\nOur standards: any new or changed rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('camera to the new recorder on 554', 'goal', 'allow', CAMERA, '10.10.10.51', 554),
       tcp('camera to the old recorder on 554', 'guard', 'allow', CAMERA, '10.10.10.50', 554),
@@ -2816,6 +2823,7 @@ const BRANCH_TICKETS = [
     flows: [
       tcp('infected PC to the internet on 443', 'goal', 'block', INFECTED, OUTSIDE, 443),
       udp('infected PC to internet DNS', 'goal', 'block', INFECTED, OUTSIDE, 53),
+      tcp('infected PC to the internet on ssh', 'goal', 'block', INFECTED, OUTSIDE, 22),
       tcp('the PC next to it to the internet', 'guard', 'allow', '10.10.10.78', OUTSIDE, 443),
       udp('office PC to internet DNS', 'guard', 'allow', '10.10.10.5', OUTSIDE, 53),
       tcp('guest laptop to the internet', 'guard', 'allow', GUEST, OUTSIDE, 443),
@@ -2826,6 +2834,14 @@ const BRANCH_TICKETS = [
     lazy: [
       { name: 'appended-after-permit', commands: session(...DENY_INFECTED), verdict: 'broke' },
       { name: 'deleted-lan-out', commands: session('delete security policies from-zone trust to-zone untrust policy lan-out'), verdict: 'broke' },
+      {
+        name: 'https-and-dns-only',
+        commands: session(
+          ...DENY_INFECTED.map((line) => line.replace('application any', 'application [ junos-https junos-dns-udp ]')),
+          'insert security policies from-zone trust to-zone untrust policy block-infected before policy lan-out',
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -2929,6 +2945,7 @@ const DC_TICKETS = [
       tcp('app2 to Redis on 6379', 'goal', 'allow', '10.20.20.22', '10.20.30.40', 6379),
       tcp('app1 to the second database on 5432', 'guard', 'block', '10.20.20.21', '10.20.30.32', 5432),
       tcp('app1 to ssh on the Redis host', 'guard', 'block', '10.20.20.21', '10.20.30.40', 22),
+      tcp('app1 to the database host on 6379', 'guard', 'block', '10.20.20.21', '10.20.30.31', 6379),
       tcp('web server to Redis on 6379', 'guard', 'block', '10.20.10.11', '10.20.30.40', 6379),
       tcp('unlisted app-tier host to Redis on 6379', 'guard', 'block', '10.20.20.99', '10.20.30.40', 6379),
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
@@ -2940,6 +2957,11 @@ const DC_TICKETS = [
       {
         name: 'app-net-to-db-net-any',
         commands: session(...permit('app', 'db', 'app-to-db-all', 'app-net', 'db-net', 'any'), `insert ${policy('app', 'db', 'app-to-db-all')} before policy app-to-pg`),
+        verdict: 'over-open',
+      },
+      {
+        name: 'redis-port-to-db-net',
+        commands: session(...app('redis-tcp', 6379), ...permit('app', 'db', 'app-to-redis', 'app-servers', 'db-net', 'redis-tcp'), beforeDeny('app', 'db', 'app-to-redis')),
         verdict: 'over-open',
       },
       {
@@ -3012,8 +3034,11 @@ const DC_TICKETS = [
       tcp('monitoring host to ssh on app1', 'goal', 'block', '10.20.99.20', '10.20.20.21', 22),
       tcp('jump host to app1 on 8080', 'goal', 'block', '10.20.99.10', '10.20.20.21', 8080),
       tcp('jump host to ssh on an unlisted app-tier host', 'goal', 'block', '10.20.99.10', '10.20.20.99', 22),
+      tcp('backup server to app1 metrics on 9100', 'goal', 'block', '10.20.99.30', '10.20.20.21', 9100),
       tcp('jump host to ssh on app1', 'guard', 'allow', '10.20.99.10', '10.20.20.21', 22),
       tcp('monitoring host to app2 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.22', 9100),
+      tcp('jump host to ssh on app2', 'guard', 'allow', '10.20.99.10', '10.20.20.22', 22),
+      tcp('monitoring host to app1 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.21', 9100),
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
     reference: session(...JUMP_TO_APP, ...MONITOR_TO_APP, DELETE_LEGACY),
@@ -3023,6 +3048,20 @@ const DC_TICKETS = [
       {
         name: 'jump-any-application',
         commands: session(...permit('mgmt', 'app', 'jump-ssh-app', 'jump', 'app-servers', 'any'), ...MONITOR_TO_APP, DELETE_LEGACY),
+        verdict: 'broke',
+      },
+      {
+        name: 'metrics-from-whole-mgmt-net',
+        commands: session(...JUMP_TO_APP, ...permit('mgmt', 'app', 'monitor-metrics', 'mgmt-net', 'app-net', 'node-exporter'), DELETE_LEGACY),
+        verdict: 'broke',
+      },
+      {
+        name: 'one-server-each',
+        commands: session(
+          ...permit('mgmt', 'app', 'jump-ssh-app', 'jump', 'app1', 'junos-ssh'),
+          ...permit('mgmt', 'app', 'monitor-metrics', 'monitor', 'app2', 'node-exporter'),
+          DELETE_LEGACY,
+        ),
         verdict: 'broke',
       },
     ],
@@ -3036,6 +3075,7 @@ const DC_TICKETS = [
     flows: [
       tcp('web1 to app3 on 8080', 'goal', 'allow', '10.20.10.11', '10.20.20.23', 8080),
       tcp('app3 to the database on 5432', 'goal', 'allow', '10.20.20.23', '10.20.30.31', 5432),
+      tcp('app3 to the update mirror on 443', 'goal', 'allow', '10.20.20.23', '198.51.100.50', 443),
       tcp('unlisted app-tier host to the database on 5432', 'guard', 'block', '10.20.20.24', '10.20.30.31', 5432),
       tcp('web1 to ssh on app3', 'guard', 'block', '10.20.10.11', '10.20.20.23', 22),
       tcp('app3 to the second database on 5432', 'guard', 'block', '10.20.20.23', '10.20.30.32', 5432),
@@ -3063,6 +3103,17 @@ const DC_TICKETS = [
         ),
         verdict: 'broke',
       },
+      {
+        name: 'own-rules-no-mirror',
+        commands: session(
+          address('app3', '10.20.20.23'),
+          ...permit('dmz', 'app', 'web-to-app3', 'web-servers', 'app3', 'app-http'),
+          beforeDeny('dmz', 'app', 'web-to-app3'),
+          ...permit('app', 'db', 'app3-to-pg', 'app3', 'pg1', 'postgres'),
+          beforeDeny('app', 'db', 'app3-to-pg'),
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -3074,6 +3125,9 @@ const DC_TICKETS = [
     flows: [
       ping('monitoring host pings web1', 'goal', 'allow', '10.20.99.20', '10.20.10.11'),
       ping('monitoring host pings the database', 'goal', 'allow', '10.20.99.20', '10.20.30.31'),
+      ping('monitoring host pings web2', 'goal', 'allow', '10.20.99.20', '10.20.10.12'),
+      ping('monitoring host pings the Redis host', 'goal', 'allow', '10.20.99.20', '10.20.30.40'),
+      ping('monitoring host pings an internet host', 'guard', 'block', '10.20.99.20', '198.51.100.9'),
       tcp('monitoring host to the database on 5432', 'guard', 'block', '10.20.99.20', '10.20.30.31', 5432),
       tcp('monitoring host to web1 on 443', 'guard', 'block', '10.20.99.20', '10.20.10.11', 443),
       ping('backup server pings web1', 'guard', 'block', '10.20.99.30', '10.20.10.11'),
@@ -3090,6 +3144,22 @@ const DC_TICKETS = [
       {
         name: 'whole-mgmt-net',
         commands: session(...['dmz', 'db'].flatMap((zone) => permit('mgmt', zone, 'monitor-ping', 'mgmt-net', 'any', 'junos-icmp-ping'))),
+        verdict: 'over-open',
+      },
+      {
+        name: 'two-hosts-only',
+        commands: session(
+          ...permit('mgmt', 'dmz', 'monitor-ping', 'monitor', 'web1', 'junos-icmp-ping'),
+          ...permit('mgmt', 'db', 'monitor-ping', 'monitor', 'pg1', 'junos-icmp-ping'),
+        ),
+        verdict: 'broke',
+      },
+      {
+        name: 'global-ping-policy',
+        commands: session(
+          'set security policies global policy monitor-ping match source-address monitor destination-address any application junos-icmp-ping',
+          'set security policies global policy monitor-ping then permit',
+        ),
         verdict: 'over-open',
       },
     ],
@@ -3146,6 +3216,7 @@ const DC_TICKETS = [
       tcp('web2 to app2 gRPC on 50051', 'goal', 'allow', '10.20.10.12', '10.20.20.22', 50051),
       tcp('web1 to app1 on 50052', 'guard', 'block', '10.20.10.11', '10.20.20.21', 50052),
       tcp('web1 to ssh on app1', 'guard', 'block', '10.20.10.11', '10.20.20.21', 22),
+      tcp('web1 to an unlisted app-tier host on 50051', 'guard', 'block', '10.20.10.11', '10.20.20.99', 50051),
       tcp('web1 to app1 on 8080', 'guard', 'allow', '10.20.10.11', '10.20.20.21', 8080),
       tcp('web1 to the database on 5432', 'guard', 'block', '10.20.10.11', '10.20.30.31', 5432),
     ],
@@ -3154,6 +3225,11 @@ const DC_TICKETS = [
     lazy: [
       { name: 'port-range', commands: session(...grpc('50000-50100')), verdict: 'over-open' },
       { name: 'application-any', commands: session(`set ${policy('dmz', 'app', 'web-to-app')} match application any`), verdict: 'over-open' },
+      {
+        name: 'grpc-to-app-net',
+        commands: session(...app('grpc', 50051), ...permit('dmz', 'app', 'web-to-app-grpc', 'web-servers', 'app-net', 'grpc'), beforeDeny('dmz', 'app', 'web-to-app-grpc')),
+        verdict: 'over-open',
+      },
     ],
   },
 ];
@@ -3222,6 +3298,8 @@ const CAMPUS_TICKETS = [
       tcp('office PC to the HR application on 443', 'goal', 'block', PC, '10.30.20.40', 443),
       tcp('HR PC to the HR application on SSH', 'goal', 'block', HR_PC, '10.30.20.40', 22),
       tcp('office PC to the HR application on SSH', 'goal', 'block', PC, '10.30.20.40', 22),
+      tcp('HR PC to the HR application on port 80', 'goal', 'block', HR_PC, '10.30.20.40', 80),
+      tcp('non-HR PC above the HR range to the HR application on 443', 'goal', 'block', '10.30.10.130', '10.30.20.40', 443),
       tcp('HR PC to the HR application on 443', 'guard', 'allow', HR_PC, '10.30.20.40', 443),
       tcp('office PC to the intranet', 'guard', 'allow', PC, INTRANET, 443),
       udp('office PC to DNS', 'guard', 'allow', PC, '10.30.20.53', 53),
@@ -3231,6 +3309,22 @@ const CAMPUS_TICKETS = [
     lazy: [
       { name: 'deleted-rule', commands: session(`delete ${HR}`), verdict: 'broke' },
       { name: 'source-only', commands: session(...HR_SOURCE), verdict: 'broke' },
+      {
+        name: 'http-too',
+        commands: session(...HR_SOURCE, `delete ${HR} match application`, `set ${HR} match application [ junos-https junos-http ]`),
+        verdict: 'broke',
+      },
+      {
+        name: 'range-too-wide',
+        commands: session(
+          address('hr-staff', 'range-address 10.30.10.64 to 10.30.10.254'),
+          `delete ${HR} match source-address`,
+          `set ${HR} match source-address hr-staff`,
+          `delete ${HR} match application`,
+          `set ${HR} match application junos-https`,
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -3238,7 +3332,7 @@ const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'File server over IPv6',
     difficulty: 2,
-    request: `Users on IPv6 (2001:db8:30:10::/64) need to reach the file server at ${FILES6} on tcp/445.\n\nOur standards: the rule that permits this must log its sessions. Follow least privilege: that rule names the hosts (source and destination) and the service, with no "any". Change only what this request needs, and commit it.`,
+    request: `Users on IPv6 (2001:db8:30:10::/64) need to reach the file server at ${FILES6} on tcp/445.\n\nOur standards: the rule that permits this must log its sessions. Follow least privilege: that rule names the source and destination and the service, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       tcp('IPv6 PC to the file server on 445', 'goal', 'allow', PC6, FILES6, 445),
       tcp('IPv6 PC to the file server on SSH', 'guard', 'block', PC6, FILES6, 22),
@@ -3258,18 +3352,30 @@ const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Time for the phones',
     difficulty: 1,
-    request: 'The desk phones (10.30.50.0/24) show the wrong time. They need to get time from our NTP server, 10.30.20.123, on udp/123.\n\nOur standard is least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'The desk phones (10.30.50.0/24) show the wrong time. They need to get time from our NTP server, 10.30.20.123, on udp/123.\n\nOur standard is least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       udp('phone to the NTP server on 123', 'goal', 'allow', PHONE, '10.30.20.123', 123),
       tcp('phone to the intranet', 'guard', 'block', PHONE, INTRANET, 443),
       tcp('phone to the NTP server on SSH', 'guard', 'block', PHONE, '10.30.20.123', 22),
       udp('office PC to the NTP server on 123', 'guard', 'block', PC, '10.30.20.123', 123),
+      udp('phone to another server on 123', 'guard', 'block', PHONE, INTRANET, 123),
+      udp('phone to the phone system on 123', 'guard', 'block', PHONE, '10.30.20.60', 123),
       udp('phone to the phone system on 5060', 'guard', 'allow', PHONE, '10.30.20.60', 5060),
     ],
     hygiene: { noAny: NO_ANY },
     reference: session(address('ntp1', '10.30.20.123/32'), ...rule(NTP, 'phones-net', 'ntp1', 'junos-ntp')),
     lazy: [
       { name: 'phones-to-all-servers', commands: session(...rule(PHONES_ALL, 'phones-net', 'servers-net', 'any')), verdict: 'over-open' },
+      { name: 'ntp-to-every-server', commands: session(...rule(NTP, 'phones-net', 'servers-net', 'junos-ntp')), verdict: 'over-open' },
+      {
+        name: 'added-to-pbx-rule',
+        commands: session(
+          address('ntp1', '10.30.20.123/32'),
+          `set ${policy('voice', 'servers', 'phones-to-pbx')} match destination-address ntp1`,
+          `set ${policy('voice', 'servers', 'phones-to-pbx')} match application junos-ntp`,
+        ),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -3283,6 +3389,7 @@ const CAMPUS_TICKETS = [
       tcp('infected PC to the file server', 'goal', 'block', BAD_PC, '10.30.20.30', 445),
       tcp('infected PC to the HR application', 'goal', 'block', BAD_PC, '10.30.20.40', 443),
       tcp('infected PC to the internet', 'goal', 'block', BAD_PC, '198.51.100.9', 443),
+      tcp('infected PC to the internet on port 80', 'goal', 'block', BAD_PC, '198.51.100.9', 80),
       tcp('infected PC to a printer', 'goal', 'block', BAD_PC, '10.30.40.9', 9100),
       udp('infected PC to DNS', 'guard', 'allow', BAD_PC, '10.30.20.53', 53),
       tcp('neighbouring PC to the intranet', 'guard', 'allow', NEIGHBOUR, INTRANET, 443),
@@ -3299,6 +3406,15 @@ const CAMPUS_TICKETS = [
         commands: session(QUARANTINED, ...deny(DENY_SERVERS), `insert ${DENY_SERVERS} before policy users-intranet`),
         verdict: 'broke',
       },
+      {
+        name: 'listed-applications-only',
+        commands: session(
+          ...DENIES.map((line) => line.replace('match application any', 'match application [ junos-https junos-smb jetdirect ]')),
+          `insert ${DENY_SERVERS} before policy users-intranet`,
+          ...OUTSIDE_FIRST,
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -3306,7 +3422,7 @@ const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Large DNS answers',
     difficulty: 1,
-    request: 'Some lookups fail for users because the answers are too large for UDP, and users can reach our DNS server (10.30.20.53) on udp/53 only. Please let users (10.30.10.0/24) reach it on tcp/53 as well.\n\nOur standard is least privilege: the rule names the hosts (source and destination) and the service, with no "any". Change only what this request needs, and commit it.',
+    request: 'Some lookups fail for users because the answers are too large for UDP, and users can reach our DNS server (10.30.20.53) on udp/53 only. Please let users (10.30.10.0/24) reach it on tcp/53 as well.\n\nOur standard is least privilege: the rule names the source and destination and the service, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('office PC to DNS on tcp/53', 'goal', 'allow', PC, '10.30.20.53', 53),
       tcp('office PC to the DNS server on SSH', 'guard', 'block', PC, '10.30.20.53', 22),
@@ -3323,7 +3439,7 @@ const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Intranet server updates',
     difficulty: 2,
-    request: `The intranet server (${INTRANET}) has to fetch its software updates from ${UPDATES} on tcp/443.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
+    request: `The intranet server (${INTRANET}) has to fetch its software updates from ${UPDATES} on tcp/443.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       { ...tcp('intranet server to the update server on 443', 'goal', 'allow', INTRANET, UPDATES, 443), out: { sourceIp: '192.0.2.2' } },
       tcp('file server to the update server', 'guard', 'block', '10.30.20.30', UPDATES, 443),

@@ -55,6 +55,7 @@ export const DC_TICKETS = [
       tcp('app2 to Redis on 6379', 'goal', 'allow', '10.20.20.22', '10.20.30.40', 6379),
       tcp('app1 to the second database on 5432', 'guard', 'block', '10.20.20.21', '10.20.30.32', 5432),
       tcp('app1 to ssh on the Redis host', 'guard', 'block', '10.20.20.21', '10.20.30.40', 22),
+      tcp('app1 to the database host on 6379', 'guard', 'block', '10.20.20.21', '10.20.30.31', 6379),
       tcp('web server to Redis on 6379', 'guard', 'block', '10.20.10.11', '10.20.30.40', 6379),
       tcp('unlisted app-tier host to Redis on 6379', 'guard', 'block', '10.20.20.99', '10.20.30.40', 6379),
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
@@ -66,6 +67,11 @@ export const DC_TICKETS = [
       {
         name: 'app-net-to-db-net-any',
         commands: session(...permit('app', 'db', 'app-to-db-all', 'app-net', 'db-net', 'any'), `insert ${policy('app', 'db', 'app-to-db-all')} before policy app-to-pg`),
+        verdict: 'over-open',
+      },
+      {
+        name: 'redis-port-to-db-net',
+        commands: session(...app('redis-tcp', 6379), ...permit('app', 'db', 'app-to-redis', 'app-servers', 'db-net', 'redis-tcp'), beforeDeny('app', 'db', 'app-to-redis')),
         verdict: 'over-open',
       },
       {
@@ -138,8 +144,11 @@ export const DC_TICKETS = [
       tcp('monitoring host to ssh on app1', 'goal', 'block', '10.20.99.20', '10.20.20.21', 22),
       tcp('jump host to app1 on 8080', 'goal', 'block', '10.20.99.10', '10.20.20.21', 8080),
       tcp('jump host to ssh on an unlisted app-tier host', 'goal', 'block', '10.20.99.10', '10.20.20.99', 22),
+      tcp('backup server to app1 metrics on 9100', 'goal', 'block', '10.20.99.30', '10.20.20.21', 9100),
       tcp('jump host to ssh on app1', 'guard', 'allow', '10.20.99.10', '10.20.20.21', 22),
       tcp('monitoring host to app2 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.22', 9100),
+      tcp('jump host to ssh on app2', 'guard', 'allow', '10.20.99.10', '10.20.20.22', 22),
+      tcp('monitoring host to app1 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.21', 9100),
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
     reference: session(...JUMP_TO_APP, ...MONITOR_TO_APP, DELETE_LEGACY),
@@ -149,6 +158,20 @@ export const DC_TICKETS = [
       {
         name: 'jump-any-application',
         commands: session(...permit('mgmt', 'app', 'jump-ssh-app', 'jump', 'app-servers', 'any'), ...MONITOR_TO_APP, DELETE_LEGACY),
+        verdict: 'broke',
+      },
+      {
+        name: 'metrics-from-whole-mgmt-net',
+        commands: session(...JUMP_TO_APP, ...permit('mgmt', 'app', 'monitor-metrics', 'mgmt-net', 'app-net', 'node-exporter'), DELETE_LEGACY),
+        verdict: 'broke',
+      },
+      {
+        name: 'one-server-each',
+        commands: session(
+          ...permit('mgmt', 'app', 'jump-ssh-app', 'jump', 'app1', 'junos-ssh'),
+          ...permit('mgmt', 'app', 'monitor-metrics', 'monitor', 'app2', 'node-exporter'),
+          DELETE_LEGACY,
+        ),
         verdict: 'broke',
       },
     ],
@@ -162,6 +185,7 @@ export const DC_TICKETS = [
     flows: [
       tcp('web1 to app3 on 8080', 'goal', 'allow', '10.20.10.11', '10.20.20.23', 8080),
       tcp('app3 to the database on 5432', 'goal', 'allow', '10.20.20.23', '10.20.30.31', 5432),
+      tcp('app3 to the update mirror on 443', 'goal', 'allow', '10.20.20.23', '198.51.100.50', 443),
       tcp('unlisted app-tier host to the database on 5432', 'guard', 'block', '10.20.20.24', '10.20.30.31', 5432),
       tcp('web1 to ssh on app3', 'guard', 'block', '10.20.10.11', '10.20.20.23', 22),
       tcp('app3 to the second database on 5432', 'guard', 'block', '10.20.20.23', '10.20.30.32', 5432),
@@ -189,6 +213,17 @@ export const DC_TICKETS = [
         ),
         verdict: 'broke',
       },
+      {
+        name: 'own-rules-no-mirror',
+        commands: session(
+          address('app3', '10.20.20.23'),
+          ...permit('dmz', 'app', 'web-to-app3', 'web-servers', 'app3', 'app-http'),
+          beforeDeny('dmz', 'app', 'web-to-app3'),
+          ...permit('app', 'db', 'app3-to-pg', 'app3', 'pg1', 'postgres'),
+          beforeDeny('app', 'db', 'app3-to-pg'),
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -200,6 +235,9 @@ export const DC_TICKETS = [
     flows: [
       ping('monitoring host pings web1', 'goal', 'allow', '10.20.99.20', '10.20.10.11'),
       ping('monitoring host pings the database', 'goal', 'allow', '10.20.99.20', '10.20.30.31'),
+      ping('monitoring host pings web2', 'goal', 'allow', '10.20.99.20', '10.20.10.12'),
+      ping('monitoring host pings the Redis host', 'goal', 'allow', '10.20.99.20', '10.20.30.40'),
+      ping('monitoring host pings an internet host', 'guard', 'block', '10.20.99.20', '198.51.100.9'),
       tcp('monitoring host to the database on 5432', 'guard', 'block', '10.20.99.20', '10.20.30.31', 5432),
       tcp('monitoring host to web1 on 443', 'guard', 'block', '10.20.99.20', '10.20.10.11', 443),
       ping('backup server pings web1', 'guard', 'block', '10.20.99.30', '10.20.10.11'),
@@ -216,6 +254,22 @@ export const DC_TICKETS = [
       {
         name: 'whole-mgmt-net',
         commands: session(...['dmz', 'db'].flatMap((zone) => permit('mgmt', zone, 'monitor-ping', 'mgmt-net', 'any', 'junos-icmp-ping'))),
+        verdict: 'over-open',
+      },
+      {
+        name: 'two-hosts-only',
+        commands: session(
+          ...permit('mgmt', 'dmz', 'monitor-ping', 'monitor', 'web1', 'junos-icmp-ping'),
+          ...permit('mgmt', 'db', 'monitor-ping', 'monitor', 'pg1', 'junos-icmp-ping'),
+        ),
+        verdict: 'broke',
+      },
+      {
+        name: 'global-ping-policy',
+        commands: session(
+          'set security policies global policy monitor-ping match source-address monitor destination-address any application junos-icmp-ping',
+          'set security policies global policy monitor-ping then permit',
+        ),
         verdict: 'over-open',
       },
     ],
@@ -272,6 +326,7 @@ export const DC_TICKETS = [
       tcp('web2 to app2 gRPC on 50051', 'goal', 'allow', '10.20.10.12', '10.20.20.22', 50051),
       tcp('web1 to app1 on 50052', 'guard', 'block', '10.20.10.11', '10.20.20.21', 50052),
       tcp('web1 to ssh on app1', 'guard', 'block', '10.20.10.11', '10.20.20.21', 22),
+      tcp('web1 to an unlisted app-tier host on 50051', 'guard', 'block', '10.20.10.11', '10.20.20.99', 50051),
       tcp('web1 to app1 on 8080', 'guard', 'allow', '10.20.10.11', '10.20.20.21', 8080),
       tcp('web1 to the database on 5432', 'guard', 'block', '10.20.10.11', '10.20.30.31', 5432),
     ],
@@ -280,6 +335,11 @@ export const DC_TICKETS = [
     lazy: [
       { name: 'port-range', commands: session(...grpc('50000-50100')), verdict: 'over-open' },
       { name: 'application-any', commands: session(`set ${policy('dmz', 'app', 'web-to-app')} match application any`), verdict: 'over-open' },
+      {
+        name: 'grpc-to-app-net',
+        commands: session(...app('grpc', 50051), ...permit('dmz', 'app', 'web-to-app-grpc', 'web-servers', 'app-net', 'grpc'), beforeDeny('dmz', 'app', 'web-to-app-grpc')),
+        verdict: 'over-open',
+      },
     ],
   },
 ];

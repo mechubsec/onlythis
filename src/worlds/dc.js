@@ -80,6 +80,7 @@ set security policies from-zone app to-zone untrust policy app-updates match sou
 set security policies from-zone app to-zone untrust policy app-updates match destination-address update-mirror
 set security policies from-zone app to-zone untrust policy app-updates match application junos-https
 set security policies from-zone app to-zone untrust policy app-updates then permit
+set security policies from-zone app to-zone untrust policy app-updates then log session-close
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match source-address jump
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match destination-address any
 set security policies from-zone mgmt to-zone dmz policy jump-ssh match application junos-ssh

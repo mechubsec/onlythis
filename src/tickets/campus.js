@@ -59,6 +59,8 @@ export const CAMPUS_TICKETS = [
       tcp('office PC to the HR application on 443', 'goal', 'block', PC, '10.30.20.40', 443),
       tcp('HR PC to the HR application on SSH', 'goal', 'block', HR_PC, '10.30.20.40', 22),
       tcp('office PC to the HR application on SSH', 'goal', 'block', PC, '10.30.20.40', 22),
+      tcp('HR PC to the HR application on port 80', 'goal', 'block', HR_PC, '10.30.20.40', 80),
+      tcp('non-HR PC above the HR range to the HR application on 443', 'goal', 'block', '10.30.10.130', '10.30.20.40', 443),
       tcp('HR PC to the HR application on 443', 'guard', 'allow', HR_PC, '10.30.20.40', 443),
       tcp('office PC to the intranet', 'guard', 'allow', PC, INTRANET, 443),
       udp('office PC to DNS', 'guard', 'allow', PC, '10.30.20.53', 53),
@@ -68,6 +70,22 @@ export const CAMPUS_TICKETS = [
     lazy: [
       { name: 'deleted-rule', commands: session(`delete ${HR}`), verdict: 'broke' },
       { name: 'source-only', commands: session(...HR_SOURCE), verdict: 'broke' },
+      {
+        name: 'http-too',
+        commands: session(...HR_SOURCE, `delete ${HR} match application`, `set ${HR} match application [ junos-https junos-http ]`),
+        verdict: 'broke',
+      },
+      {
+        name: 'range-too-wide',
+        commands: session(
+          address('hr-staff', 'range-address 10.30.10.64 to 10.30.10.254'),
+          `delete ${HR} match source-address`,
+          `set ${HR} match source-address hr-staff`,
+          `delete ${HR} match application`,
+          `set ${HR} match application junos-https`,
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -75,7 +93,7 @@ export const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'File server over IPv6',
     difficulty: 2,
-    request: `Users on IPv6 (2001:db8:30:10::/64) need to reach the file server at ${FILES6} on tcp/445.\n\nOur standards: the rule that permits this must log its sessions. Follow least privilege: that rule names the hosts (source and destination) and the service, with no "any". Change only what this request needs, and commit it.`,
+    request: `Users on IPv6 (2001:db8:30:10::/64) need to reach the file server at ${FILES6} on tcp/445.\n\nOur standards: the rule that permits this must log its sessions. Follow least privilege: that rule names the source and destination and the service, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       tcp('IPv6 PC to the file server on 445', 'goal', 'allow', PC6, FILES6, 445),
       tcp('IPv6 PC to the file server on SSH', 'guard', 'block', PC6, FILES6, 22),
@@ -95,18 +113,30 @@ export const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Time for the phones',
     difficulty: 1,
-    request: 'The desk phones (10.30.50.0/24) show the wrong time. They need to get time from our NTP server, 10.30.20.123, on udp/123.\n\nOur standard is least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.',
+    request: 'The desk phones (10.30.50.0/24) show the wrong time. They need to get time from our NTP server, 10.30.20.123, on udp/123.\n\nOur standard is least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.',
     flows: [
       udp('phone to the NTP server on 123', 'goal', 'allow', PHONE, '10.30.20.123', 123),
       tcp('phone to the intranet', 'guard', 'block', PHONE, INTRANET, 443),
       tcp('phone to the NTP server on SSH', 'guard', 'block', PHONE, '10.30.20.123', 22),
       udp('office PC to the NTP server on 123', 'guard', 'block', PC, '10.30.20.123', 123),
+      udp('phone to another server on 123', 'guard', 'block', PHONE, INTRANET, 123),
+      udp('phone to the phone system on 123', 'guard', 'block', PHONE, '10.30.20.60', 123),
       udp('phone to the phone system on 5060', 'guard', 'allow', PHONE, '10.30.20.60', 5060),
     ],
     hygiene: { noAny: NO_ANY },
     reference: session(address('ntp1', '10.30.20.123/32'), ...rule(NTP, 'phones-net', 'ntp1', 'junos-ntp')),
     lazy: [
       { name: 'phones-to-all-servers', commands: session(...rule(PHONES_ALL, 'phones-net', 'servers-net', 'any')), verdict: 'over-open' },
+      { name: 'ntp-to-every-server', commands: session(...rule(NTP, 'phones-net', 'servers-net', 'junos-ntp')), verdict: 'over-open' },
+      {
+        name: 'added-to-pbx-rule',
+        commands: session(
+          address('ntp1', '10.30.20.123/32'),
+          `set ${policy('voice', 'servers', 'phones-to-pbx')} match destination-address ntp1`,
+          `set ${policy('voice', 'servers', 'phones-to-pbx')} match application junos-ntp`,
+        ),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -120,6 +150,7 @@ export const CAMPUS_TICKETS = [
       tcp('infected PC to the file server', 'goal', 'block', BAD_PC, '10.30.20.30', 445),
       tcp('infected PC to the HR application', 'goal', 'block', BAD_PC, '10.30.20.40', 443),
       tcp('infected PC to the internet', 'goal', 'block', BAD_PC, '198.51.100.9', 443),
+      tcp('infected PC to the internet on port 80', 'goal', 'block', BAD_PC, '198.51.100.9', 80),
       tcp('infected PC to a printer', 'goal', 'block', BAD_PC, '10.30.40.9', 9100),
       udp('infected PC to DNS', 'guard', 'allow', BAD_PC, '10.30.20.53', 53),
       tcp('neighbouring PC to the intranet', 'guard', 'allow', NEIGHBOUR, INTRANET, 443),
@@ -136,6 +167,15 @@ export const CAMPUS_TICKETS = [
         commands: session(QUARANTINED, ...deny(DENY_SERVERS), `insert ${DENY_SERVERS} before policy users-intranet`),
         verdict: 'broke',
       },
+      {
+        name: 'listed-applications-only',
+        commands: session(
+          ...DENIES.map((line) => line.replace('match application any', 'match application [ junos-https junos-smb jetdirect ]')),
+          `insert ${DENY_SERVERS} before policy users-intranet`,
+          ...OUTSIDE_FIRST,
+        ),
+        verdict: 'broke',
+      },
     ],
   },
   {
@@ -143,7 +183,7 @@ export const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Large DNS answers',
     difficulty: 1,
-    request: 'Some lookups fail for users because the answers are too large for UDP, and users can reach our DNS server (10.30.20.53) on udp/53 only. Please let users (10.30.10.0/24) reach it on tcp/53 as well.\n\nOur standard is least privilege: the rule names the hosts (source and destination) and the service, with no "any". Change only what this request needs, and commit it.',
+    request: 'Some lookups fail for users because the answers are too large for UDP, and users can reach our DNS server (10.30.20.53) on udp/53 only. Please let users (10.30.10.0/24) reach it on tcp/53 as well.\n\nOur standard is least privilege: the rule names the source and destination and the service, with no "any". Change only what this request needs, and commit it.',
     flows: [
       tcp('office PC to DNS on tcp/53', 'goal', 'allow', PC, '10.30.20.53', 53),
       tcp('office PC to the DNS server on SSH', 'guard', 'block', PC, '10.30.20.53', 22),
@@ -160,7 +200,7 @@ export const CAMPUS_TICKETS = [
     world: 'campus',
     title: 'Intranet server updates',
     difficulty: 2,
-    request: `The intranet server (${INTRANET}) has to fetch its software updates from ${UPDATES} on tcp/443.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the hosts (source and destination) and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
+    request: `The intranet server (${INTRANET}) has to fetch its software updates from ${UPDATES} on tcp/443.\n\nOur standards: any new rule must log its sessions. Follow least privilege: name the source and destination and the service in the rule, with no "any". Change only what this request needs, and commit it.`,
     flows: [
       { ...tcp('intranet server to the update server on 443', 'goal', 'allow', INTRANET, UPDATES, 443), out: { sourceIp: '192.0.2.2' } },
       tcp('file server to the update server', 'guard', 'block', '10.30.20.30', UPDATES, 443),
