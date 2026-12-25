@@ -28,11 +28,11 @@ const RUNS = [
 ];
 
 const helpers = () => new Function(`${readFileSync(new URL('../src/report/ui.js', import.meta.url), 'utf8')}\nreturn OnlythisReport;`)();
-const dataOf = (html) => JSON.parse(html.match(/<script type="application\/json" id="runs">([\s\S]*?)<\/script>/)[1]);
+const dataOf = (html) => JSON.parse(html.match(/<script type="application\/json" id="runs">([\s\S]*?)<\/script\b[^>]*>/i)[1]);
 
 test('one hash-pinned executable script and one data element', () => {
   const html = buildReport(RUNS, { generatedAt: '2026-12-24T12:00:00.000Z' });
-  const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)];
   assert.equal(scripts.length, 2);
   const executable = scripts.filter(([, attributes]) => attributes === '');
   assert.equal(executable.length, 1);
