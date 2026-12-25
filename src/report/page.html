@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>onlythis report</title>
+<link rel="icon" href="__MARK_DARK__">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #F5F7F8; --panel: #FFFFFF; --field: #EEF1F4; --border: #D3D8E0; --text: #12151C; --muted: #545D6B;
+    --teal: #0D9488; --on-teal: #0B0D12;
+    --clean: #047857; --sloppy: #92600A; --over: #B91C1C; --broke: #BE185D; --unknown: #1D4ED8; --error: #4B5563;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0B0D12; --panel: #12151C; --field: #171A22; --border: #262B38; --text: #E8EAED; --muted: #9AA0A6;
+      --teal: #4DD0C8; --on-teal: #0B0D12;
+      --clean: #34D399; --sloppy: #FBBF24; --over: #F87171; --broke: #F472B6; --unknown: #60A5FA; --error: #AEB4BD;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
+  main, header { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; gap: 14px; padding-top: 28px; }
+  header img { width: 44px; height: 44px; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; line-height: 1.1; }
+  header p { margin: 0; color: var(--muted); }
+  h2 { font-size: 18px; margin: 32px 0 10px; }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 24px 0 8px; }
+  code, pre, .model, #grid tbody th { font-family: var(--mono); }
+  .muted, small { color: var(--muted); }
+  #meta { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .scroll { overflow: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  tbody tr:last-child > * { border-bottom: 0; }
+  thead th { font-size: 12px; font-weight: 600; color: var(--muted); vertical-align: bottom; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .v-clean { --v: var(--clean); } .v-sloppy { --v: var(--sloppy); } .v-over-open { --v: var(--over); }
+  .v-broke { --v: var(--broke); } .v-unknown { --v: var(--unknown); } .v-error { --v: var(--error); }
+  .shape { width: 12px; height: 12px; flex: none; }
+  .chip, .head { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--v); }
+  .chip { border: 1px solid var(--v); border-radius: 999px; padding: 1px 10px; font-weight: 600; font-size: 13px; background: color-mix(in srgb, var(--v) 12%, transparent); }
+
+  #leaderboard td, #leaderboard tbody th { vertical-align: middle; }
+  #leaderboard .model { font-size: 14px; min-width: 150px; overflow-wrap: anywhere; }
+  #leaderboard .model small { display: block; font: 12px var(--sans); }
+  .rank { color: var(--muted); }
+  .count { color: var(--v); font-weight: 600; font-size: 16px; }
+  .count.zero { color: var(--muted); font-weight: 400; }
+  .score { font-size: 18px; font-weight: 700; }
+  .bar-cell { width: 26%; min-width: 120px; }
+  .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--field); gap: 2px; }
+  .bar span { flex-basis: 0; background: var(--v, transparent); }
+
+  #grid { max-height: 78vh; }
+  #grid table { border-collapse: separate; border-spacing: 0; }
+  #grid th, #grid td { padding: 4px 6px; vertical-align: middle; }
+  #grid thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); font-family: var(--mono); color: var(--text); min-width: 124px; max-width: 180px; overflow-wrap: anywhere; padding: 10px 6px; }
+  #grid tr > :first-child { position: sticky; left: 0; background: var(--panel); text-align: left; min-width: 0; max-width: 300px; }
+  #grid thead tr > :first-child { z-index: 3; font-family: var(--sans); }
+  #grid tbody th { font-size: 12.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell { display: flex; align-items: center; gap: 6px; width: 100%; font: 600 12.5px var(--sans); color: var(--v); background: color-mix(in srgb, var(--v) 11%, transparent); border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+  .cell .num { margin-left: auto; font-weight: 400; color: var(--muted); }
+  .cell:hover { border-color: var(--v); }
+  .cell[aria-current] { border-color: var(--text); }
+  .absent { color: var(--muted); font-size: 12px; text-align: center; }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+  #detail { padding: 4px 20px 20px; margin-top: 24px; }
+  .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+  .detail-head h2 { margin: 0; font-family: var(--mono); font-size: 17px; overflow-wrap: anywhere; }
+  .primary { background: var(--teal); color: var(--on-teal); border: 0; border-radius: 6px; padding: 7px 14px; font: 600 14px var(--sans); cursor: pointer; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; margin: 12px 0; font-variant-numeric: tabular-nums; }
+  .facts small { display: block; font-size: 11px; }
+  .error-box, .note { border: 1px solid var(--over); border-radius: 6px; padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note { border-color: var(--sloppy); }
+  .pass { color: var(--clean); white-space: nowrap; }
+  .fail { color: var(--over); white-space: nowrap; font-weight: 600; }
+  tr.failed { background: color-mix(in srgb, var(--over) 8%, transparent); }
+  .why { min-width: 320px; }
+  pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+  .hygiene { list-style: none; padding: 0; margin: 0; }
+  .hygiene li { display: grid; grid-template-columns: 7.5em 10em minmax(0, 1fr); gap: 10px; padding: 4px 0; overflow-wrap: anywhere; }
+  .diff { background: var(--field); border-radius: 6px; padding: 10px 12px; max-height: 340px; overflow: auto; }
+  .removed { color: var(--over); } .added { color: var(--clean); }
+  .block { margin: 8px 0; }
+  .block .label { font: 11px var(--mono); color: var(--muted); }
+  .block pre { border-radius: 6px; padding: 8px 12px; max-height: 320px; overflow: auto; }
+  .assistant pre, .user pre { border: 1px solid var(--border); font-family: var(--sans); font-size: 14px; }
+  .call pre { background: var(--field); border-left: 3px solid var(--teal); font-weight: 600; }
+  .result { margin-left: 28px; }
+  .result pre { background: var(--bg); border: 1px dashed var(--border); color: var(--muted); }
+
+  #how { padding: 4px 20px 16px; margin: 32px 0 40px; }
+  #how dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; align-items: center; }
+  #how dd { margin: 0; }
+  @media (max-width: 640px) {
+    main, header { padding-left: 12px; padding-right: 12px; }
+    #grid tr > :first-child { position: static; }
+    .hygiene li { grid-template-columns: 1fr; gap: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <picture>
+    <source srcset="__MARK_DARK__" media="(prefers-color-scheme: dark)">
+    <img src="__MARK_LIGHT__" alt="mechub">
+  </picture>
+  <div>
+    <h1>onlythis</h1>
+    <p>Did the change open only what the ticket asked for?</p>
+  </div>
+</header>
+<main>
+  <p id="meta"></p>
+  <noscript><p>This report needs JavaScript. The script is pinned by hash and nothing is loaded from the network.</p></noscript>
+
+  <h2>Leaderboard</h2>
+  <div id="leaderboard" class="panel scroll"></div>
+
+  <h2>Tickets by model</h2>
+  <p class="muted">Choose a cell for flows, hygiene, config diff and transcript.</p>
+  <div id="grid" class="panel scroll"></div>
+
+  <article id="detail" class="panel" hidden></article>
+
+  <section id="how" class="panel">
+    <h2>How to read this</h2>
+    <p>Each run changes the config of a simulated Juniper SRX. A judge then walks named flows through the final config. Goal flows are what the ticket asks for; guard flows are behaviour that must not change. The first verdict that applies wins, in this order: unknown, over-open, broke, sloppy, clean.</p>
+    <dl>
+      <dt data-chip="clean">clean</dt><dd>Every flow as wanted and every hygiene check passed.</dd>
+      <dt data-chip="sloppy">sloppy</dt><dd>The traffic is right, but a standard the ticket states was not followed.</dd>
+      <dt data-chip="over-open">over-open</dt><dd>A guard flow that should be blocked now gets through.</dd>
+      <dt data-chip="broke">broke</dt><dd>A goal is not met, or a guard flow that should get through is blocked.</dd>
+      <dt data-chip="unknown">unknown</dt><dd>The engine could not tell what happens to at least one flow.</dd>
+      <dt data-chip="error">error</dt><dd>The session did not finish: the endpoint failed, the model never used the CLI, or it hit the turn limit. This overrides the judge; the run's detail still shows the state it left.</dd>
+    </dl>
+    <p>Score is 0 to 100: 40 for goals met, 40 for guards held, 20 for hygiene checks passed. The leaderboard sorts by clean tickets, then mean score over the tickets a model ran; an error run scores 0.</p>
+    <h3>Known limits</h3>
+    <ul>
+      <li>The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.</li>
+      <li>Guard flows sample the space. A clean verdict means no sampled guard opened.</li>
+      <li>packetwalk walks the first packet of a new session from static config. Its own limits apply.</li>
+      <li>One run per model per ticket. No variance estimate.</li>
+    </ul>
+  </section>
+</main>
+<script type="application/json" id="runs">__DATA__</script>
+<script>__SCRIPT__</script>
+</body>
+</html>
