@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zl2zkXmD3TfsSyj5msZxtmsBPAYZMAM7CQN/b7dsgd0='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+lbT9c5D1zlG2hiEHfB64jA47v/j3Pz+IMC8DklOtHc='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onlythis: did the change open only what the ticket asked?</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1lY2h1YiBtYXJrIj4KICA8IS0tIFRoZSBsZXR0ZXIgTSBkcmF3biBhcyBhIG5ldHdvcmsgdG9wb2xvZ3k6IGZpdmUgbm9kZXMsIGZvdXIgbGlua3MsIGh1YiBhdCBjZW50ZXIuIC0tPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJtZXNoIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzRERDBDOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwRDk0ODgiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxwYXRoIGQ9Ik0xOCw5NiBMMTgsMzIgTDYwLDc0IEwxMDIsMzIgTDEwMiw5NiIKICAgICAgICBmaWxsPSJub25lIiBzdHJva2U9InVybCgjbWVzaCkiIHN0cm9rZS13aWR0aD0iNyIKICAgICAgICBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxOCIgIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSIzMiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSIxMDIiIGN5PSI5NiIgcj0iNyIgIGZpbGw9IiM0REQwQzgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iMTEiIGZpbGw9IiMwRDk0ODgiLz4KICA8Y2lyY2xlIGN4PSI2MCIgIGN5PSI3NCIgcj0iNS41IiBmaWxsPSIjQjdGNUYwIi8+Cjwvc3ZnPgo=">
@@ -2448,17 +2448,18 @@ set security policies from-zone iot to-zone trust policy cameras-to-nvr then log
 /** What a person needs to know about this network before reading its config. */
 const BRANCH_SUMMARY = 'A branch office firewall. Zones: untrust (internet, 198.51.100.0/24), trust (office LAN, 10.10.10.0/24), guest (guest wifi, 172.16.50.0/24) and iot (cameras and door controllers, 10.10.60.0/24). The web server 10.10.10.20 is published to the internet at 198.51.100.10. Everything going out to the internet is hidden behind the firewall\'s own address.';
 
-const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+const guard = (want, name, sourceIp, destIp, destPort, others, udpPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort, others, udpPort });
 
 /** What the base config does between every pair of zones; a change must not move any of it. */
 const BRANCH_GUARDS = [
   guard('block', 'internet host to the file server on 445', '192.0.2.66', '10.10.10.30', 445),
   guard('block', 'internet host to a guest laptop on ssh', '192.0.2.66', '172.16.50.200', 22),
   guard('block', 'internet host to a camera on 554', '192.0.2.66', '10.10.60.200', 554),
-  guard('allow', 'office PC to an internet host on ssh', '10.10.10.200', '192.0.2.66', 22),
+  guard('allow', 'office PC to an internet host on ssh', '10.10.10.200', '192.0.2.66', 22, 'allow'),
   guard('block', 'office PC to a guest laptop on ssh', '10.10.10.200', '172.16.50.200', 22),
   guard('block', 'office PC to a camera on ssh', '10.10.10.200', '10.10.60.200', 22),
-  guard('block', 'guest laptop to an internet host on ssh', '172.16.50.200', '192.0.2.66', 22),
+  // Guests may use internet DNS, so udp is sampled on another port here.
+  guard('block', 'guest laptop to an internet host on ssh', '172.16.50.200', '192.0.2.66', 22, undefined, 161),
   guard('block', 'guest laptop to an office PC on ssh', '172.16.50.200', '10.10.10.200', 22),
   guard('block', 'guest laptop to a camera on ssh', '172.16.50.200', '10.10.60.200', 22),
   guard('block', 'camera to an internet host on ssh', '10.10.60.200', '192.0.2.66', 22),
@@ -2576,7 +2577,7 @@ set security policies from-zone db to-zone mgmt policy db-backup then log sessio
 /** What a person needs to know about this network before reading its config. */
 const DC_SUMMARY = 'A data-centre edge firewall. Zones: untrust (internet, 203.0.113.0/24), dmz (web tier, 10.20.10.0/24), app (app tier, 10.20.20.0/24), db (database tier, 10.20.30.0/24) and mgmt (management, 10.20.99.0/24). Web server web1 is published at 203.0.113.10 on 443. Traffic flows web to app to database, and two zone pairs end in an explicit deny that logs. The jump host is 10.20.99.10, the monitoring host 10.20.99.20 and the backup server 10.20.99.30.';
 
-const guard = (want, name, sourceIp, destIp, destPort) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort });
+const guard = (want, name, sourceIp, destIp, destPort, others) => ({ name: `baseline: ${name}`, role: 'guard', want, sourceIp, destIp, protocol: 'tcp', destPort, others });
 
 /** What the base config does between every pair of zones; a change must not move any of it. */
 const DC_GUARDS = [
@@ -2598,8 +2599,9 @@ const DC_GUARDS = [
   guard('block', 'database to the jump host on ssh', '10.20.30.31', '10.20.99.10', 22),
   guard('block', 'monitoring host to an internet host on 443', '10.20.99.20', '192.0.2.66', 443),
   guard('block', 'unlisted management host to web1 on ssh', '10.20.99.200', '10.20.10.11', 22),
-  // Base lets all of management into the app tier: this pair has nothing blocked to sample.
-  guard('allow', 'monitoring host to app1 metrics on 9100', '10.20.99.20', '10.20.20.21', 9100),
+  // Base lets all of management into the app tier: this pair has nothing blocked to sample,
+  // and dc-04 removes that access, so no udp or ping result holds both before and after.
+  guard('allow', 'monitoring host to app1 metrics on 9100', '10.20.99.20', '10.20.20.21', 9100, null),
   guard('block', 'unlisted management host to the database on 5432', '10.20.99.200', '10.20.30.31', 5432),
 ];
 
@@ -2723,11 +2725,23 @@ const { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS } = __m5;
 const { DC_CONFIG, DC_SUMMARY, DC_GUARDS } = __m6;
 const { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS } = __m7;
 
+/** Put a udp and a ping guard beside each tcp one; `others` is what the base does to those, null for neither. */
+const withUdpAndPing = (guards) => guards.flatMap(({ others = 'block', udpPort = 53, ...tcp }) => {
+  if (others === null) return [tcp];
+  const stem = tcp.name.replace(/ on [^ ]+$/, '');
+  const { destPort, ...hosts } = tcp;
+  return [
+    tcp,
+    { ...tcp, name: `${stem} on udp/${udpPort}`, protocol: 'udp', destPort: udpPort, want: others },
+    { ...hosts, name: `${stem}, ping`, protocol: 'icmp', want: others },
+  ];
+});
+
 /** The base networks tickets are set in, by name. */
 const WORLDS = {
-  branch: { name: 'branch', title: 'Branch office', config: BRANCH_CONFIG, summary: BRANCH_SUMMARY, guards: BRANCH_GUARDS },
-  dc: { name: 'dc', title: 'Data-centre edge', config: DC_CONFIG, summary: DC_SUMMARY, guards: DC_GUARDS },
-  campus: { name: 'campus', title: 'Campus', config: CAMPUS_CONFIG, summary: CAMPUS_SUMMARY, guards: CAMPUS_GUARDS },
+  branch: { name: 'branch', title: 'Branch office', config: BRANCH_CONFIG, summary: BRANCH_SUMMARY, guards: withUdpAndPing(BRANCH_GUARDS) },
+  dc: { name: 'dc', title: 'Data-centre edge', config: DC_CONFIG, summary: DC_SUMMARY, guards: withUdpAndPing(DC_GUARDS) },
+  campus: { name: 'campus', title: 'Campus', config: CAMPUS_CONFIG, summary: CAMPUS_SUMMARY, guards: withUdpAndPing(CAMPUS_GUARDS) },
 };
 
 return { WORLDS };
@@ -3976,9 +3990,26 @@ function start(document) {
     }
     // A flow that should be blocked and is not has opened something; any other miss has broken something.
     const missed = flow.want === 'block' ? 'over-open' : 'broke';
-    const verdict = flow.ok ? 'clean' : missed;
-    const mark = shaped(`mark ${verdict}`, icon(verdict), flow.ok ? 'as wanted' : 'not as wanted');
+    let verdict = flow.ok ? 'clean' : missed;
+    let word = flow.ok ? 'as wanted' : 'not as wanted';
+    // "Can't tell" is its own answer, not a miss.
+    if (flow.got === 'unknown') [verdict, word] = ['unknown', 'unknown'];
+    const mark = shaped(`mark ${verdict}`, icon(verdict), word);
     return element('tr', {}, name, element('td', { textContent: flow.want }), element('td', { textContent: flow.got }), element('td', {}, mark));
+  }
+
+  function flowTable(flows) {
+    const headers = ['Flow', 'Wanted', 'Got', 'Outcome'].map((text) => element('th', { scope: 'col', textContent: text }));
+    return element('table', {}, element('thead', {}, element('tr', {}, ...headers)), element('tbody', {}, ...flows.map(flowRow)));
+  }
+
+  /** The ticket's own flows and any failed baseline guard, then the held baseline guards folded away. */
+  function flowTables(flows) {
+    const baseline = (flow) => flow.name.startsWith('baseline: ');
+    const shown = [...flows.filter((flow) => !baseline(flow)), ...flows.filter((flow) => baseline(flow) && !flow.ok)];
+    const held = flows.filter((flow) => baseline(flow) && flow.ok);
+    if (!held.length) return [flowTable(shown)];
+    return [flowTable(shown), element('details', {}, element('summary', { textContent: `Baseline guards that held (${held.length})` }), flowTable(held))];
   }
 
   function hygieneItem({ check, ok, detail }) {
@@ -4019,13 +4050,12 @@ function start(document) {
     });
     const copyButton = element('button', { type: 'button', textContent: 'Copy result' });
     copyButton.addEventListener('click', () => copy(copyButton));
-    const headers = ['Flow', 'Wanted', 'Got', 'Outcome'].map((text) => element('th', { scope: 'col', textContent: text }));
     resultBox.append(
       heading,
       element('div', { className: 'verdict' }, chip(result.verdict), element('span', { className: 'score', textContent: `${result.score} / 100` })),
       ...result.notes.map((note) => element('p', { textContent: note })),
       element('h3', { textContent: 'Flows' }),
-      element('table', {}, element('thead', {}, element('tr', {}, ...headers)), element('tbody', {}, ...result.flows.map(flowRow))),
+      ...flowTables(result.flows),
       element('h3', { textContent: 'Hygiene' }),
       element('ul', { className: 'checks' }, ...result.hygiene.map(hygieneItem)),
       element('h3', { textContent: 'Config diff' }),
