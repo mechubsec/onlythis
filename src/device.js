@@ -2,7 +2,7 @@
 // anything not understood is kept and then rejected by commit, never silently accepted.
 
 import { diffConfig } from './diff.js';
-import { parse } from '../vendor/packetwalk/junos.js';
+import { parse, statementsOf } from '../vendor/packetwalk/junos.js';
 import { walk } from '../vendor/packetwalk/walk.js';
 import { PREDEFINED_APPS } from '../vendor/packetwalk/apps.js';
 
@@ -208,8 +208,35 @@ function undefinedReferences(model, rule, from, to) {
   }
   for (const name of rule.match.application ?? []) {
     if (name === 'any' || Object.hasOwn(PREDEFINED_APPS, name) || name in model.applications || name in model.applicationSets) continue;
-    const reason = name.startsWith('junos-') ? 'is not a predefined application this simulator knows' : 'is not defined';
-    errors.push(`error: application '${name}' ${reason} (policy ${rule.name})`);
+    errors.push(`error: application '${name}' ${unknownApplication(name)} (policy ${rule.name})`);
+  }
+  return errors;
+}
+
+const unknownApplication = (name) => (name.startsWith('junos-') ? 'is not a predefined application this simulator knows' : 'is not defined');
+
+/** Set members that name nothing; the engine cannot decide a flow through such a set. */
+function undefinedMembers(model, configText) {
+  const errors = [];
+  const zoneBooks = Object.values(model.zones).map((zone) => zone.book);
+  for (const book of [...Object.values(model.books), ...zoneBooks]) {
+    for (const [setName, { members }] of Object.entries(book.sets)) {
+      for (const { type, name } of members) {
+        const table = type === 'address' ? 'addresses' : 'sets';
+        if ([book, model.books.global].some((known) => known && name in known[table])) continue;
+        errors.push(`error: ${type} '${name}' is not defined (address-set ${setName})`);
+      }
+    }
+  }
+  // The model forgets whether an application-set member is an application or a set.
+  for (const { tokens: [top, kind, setName, type, name] } of statementsOf(configText).statements) {
+    if (top !== 'applications' || kind !== 'application-set' || !name) continue;
+    if (type === 'application' && !Object.hasOwn(PREDEFINED_APPS, name) && !(name in model.applications)) {
+      errors.push(`error: application '${name}' ${unknownApplication(name)} (application-set ${setName})`);
+    }
+    if (type === 'application-set' && !(name in model.applicationSets)) {
+      errors.push(`error: application-set '${name}' is not defined (application-set ${setName})`);
+    }
   }
   return errors;
 }
@@ -245,6 +272,7 @@ export function checkConfig(configText, baseConfigText) {
     ...policies.flatMap(({ rule, where }) => missingStatements(rule, where)),
     ...policies.flatMap(({ rule, from, to }) => undefinedReferences(model, rule, from, to)),
     ...pools,
+    ...undefinedMembers(model, configText),
   ];
 }
 

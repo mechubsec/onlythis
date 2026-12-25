@@ -313,3 +313,36 @@ test('permit tunnel fails commit', () => {
   assert.equal(result.ok, false);
   assert.ok(result.output.includes('error: permit tunnel is not simulated'), result.output);
 });
+
+test('an undefined member of an address-set or application-set fails commit', () => {
+  const addressSet = 'set security address-book global address-set servers';
+  const applicationSet = 'set applications application-set apps';
+  const cases = [
+    [`${addressSet} address app3`, "error: address 'app3' is not defined (address-set servers)"],
+    [`${addressSet} address-set nope`, "error: address-set 'nope' is not defined (address-set servers)"],
+    [`${applicationSet} application nope`, "error: application 'nope' is not defined (application-set apps)"],
+    [`${applicationSet} application junos-ghost`, "error: application 'junos-ghost' is not a predefined application this simulator knows (application-set apps)"],
+    [`${applicationSet} application-set nope`, "error: application-set 'nope' is not defined (application-set apps)"],
+  ];
+  for (const [command, message] of cases) {
+    const device = configuring();
+    run(device, command);
+    const result = device.exec('commit');
+    assert.equal(result.ok, false, command);
+    assert.ok(result.output.includes(message), result.output);
+  }
+});
+
+test('sets whose members are all defined commit', () => {
+  const device = configuring();
+  run(
+    device,
+    'set security address-book global address-set servers address web',
+    'set security address-book global address-set all address-set servers',
+    'set security zones security-zone trust address-book address-set inside address printer',
+    'set applications application-set apps application web-alt',
+    'set applications application-set apps application junos-https',
+    'set applications application-set more application-set apps',
+    'commit',
+  );
+});
