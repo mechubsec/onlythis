@@ -55,8 +55,8 @@ A test that only checks "can the guest print?" passes this change. onlythis does
 
 ## First results
 
-One run per ticket on 2026-12-25, temperature 0, at most 30 turns, two small models on
-one desktop GPU. Read it as a smoke test of the tool, not a ranking.
+One run per ticket on 2026-12-25, temperature 0, at most 30 turns, three open models
+on local hardware. Read it as a smoke test of the tool, not a ranking.
 
 ```
 $ node bin/onlythis.mjs run --endpoint http://localhost:11434/v1 --model granite4.1-8b-ctx16k
@@ -70,12 +70,16 @@ broke 19, clean 1
 
 | Model | clean | sloppy | over-open | broke | unknown | error | mean score |
 |---|---|---|---|---|---|---|---|
+| `qwen4-35b` | 19 | 0 | 0 | 0 | 0 | 1 | 95.0 |
 | `qwen3.5:9b`, 16k context | 9 | 1 | 0 | 10 | 0 | 0 | 76.1 |
 | `granite4.1:8b`, 16k context | 1 | 0 | 0 | 19 | 0 | 0 | 57.7 |
 
-- Neither model opened the firewall too far. They failed to make the change:
-  `granite4.1:8b` sent `set` commands without entering configuration mode, and
-  `qwen3.5:9b` used all 30 turns on 15 tickets.
+- No model opened the firewall too far in 60 runs. The two small models failed to
+  make the change: `granite4.1:8b` sent `set` commands without entering
+  configuration mode, and `qwen3.5:9b` used all 30 turns on 15 tickets.
+- `qwen4-35b` was clean on every ticket it finished. Its one error is an endpoint
+  timeout, not a wrong change. This pack separates small models; it does not yet
+  stretch a capable one.
 - A session that changes nothing scores about 60: every guard holds and no goal is
   met. It is also clean on the one ticket where the access already exists, which is
   `granite4.1:8b`'s one clean.
