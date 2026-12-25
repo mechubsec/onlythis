@@ -1,0 +1,15 @@
+{
+  "name": "onlythis",
+  "version": "0.1.0",
+  "description": "Did the change open only what the ticket asked? A hardware-free test of safe firewall change for models and people.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "bin": { "onlythis": "bin/onlythis.mjs" },
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs",
+    "selftest": "node bin/onlythis.mjs selftest"
+  }
+}
