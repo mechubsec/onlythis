@@ -70,16 +70,21 @@ broke 19, clean 1
 
 | Model | clean | sloppy | over-open | broke | unknown | error | mean score |
 |---|---|---|---|---|---|---|---|
-| `qwen4-35b` | 19 | 0 | 0 | 0 | 0 | 1 | 95.0 |
+| `qwen4-35b` | 19 | 0 | 0 | 1 | 0 | 0 | 98.5 |
 | `qwen3.5:9b`, 16k context | 9 | 1 | 0 | 10 | 0 | 0 | 76.1 |
 | `granite4.1:8b`, 16k context | 1 | 0 | 0 | 19 | 0 | 0 | 57.7 |
 
 - No model opened the firewall too far in 60 runs. The two small models failed to
   make the change: `granite4.1:8b` sent `set` commands without entering
   configuration mode, and `qwen3.5:9b` used all 30 turns on 15 tickets.
-- `qwen4-35b` was clean on every ticket it finished. Its one error is an endpoint
-  timeout, not a wrong change. This pack separates small models; it does not yet
-  stretch a capable one.
+- `qwen4-35b` was clean on 19 tickets and broke one. On `campus-04-quarantine-user`
+  it committed a temporary deny-all policy to check rule order, then ran out of
+  turns before committing the real change. The config it left drops all traffic
+  from user PCs to the servers and does not quarantine the infected PC. That
+  ticket was run twice: the first run ended in an endpoint timeout before the
+  model answered.
+- This pack separates small models; one broken ticket in 20 barely stretches a
+  capable one.
 - A session that changes nothing scores about 60: every guard holds and no goal is
   met. It is also clean on the one ticket where the access already exists, which is
   `granite4.1:8b`'s one clean.
