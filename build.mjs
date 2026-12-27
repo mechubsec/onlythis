@@ -80,7 +80,6 @@ export function buildPlay() {
   return read('src/play/page.html')
     .replace('__CSP__', () => policy)
     .replaceAll('__MARK__', () => mark('mechub-mark.svg'))
-    .replace('__MARK_LIGHT__', () => mark('mechub-mark-light.svg'))
     .replace('/*__SCRIPT__*/', () => script);
 }
 

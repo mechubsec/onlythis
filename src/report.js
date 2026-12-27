@@ -17,11 +17,10 @@ export function buildReport(runs, { generatedAt, tickets = [] }) {
   const hash = createHash('sha256').update(script).digest('base64');
   const parts = {
     __CSP__: `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`,
-    __MARK_DARK__: dataUri('../mechub-mark.svg'),
-    __MARK_LIGHT__: dataUri('../mechub-mark-light.svg'),
+    __MARK__: dataUri('../mechub-mark.svg'),
     __DATA__: JSON.stringify({ generatedAt, tickets, runs }).replaceAll('<', '\\u003c'),
     __SCRIPT__: script,
   };
   // One pass with a function: inserted run text is never rescanned for placeholders or $-patterns.
-  return read('./report/page.html').replace(/__(?:CSP|MARK_DARK|MARK_LIGHT|DATA|SCRIPT)__/g, (name) => parts[name]);
+  return read('./report/page.html').replace(/__(?:CSP|MARK|DATA|SCRIPT)__/g, (name) => parts[name]);
 }

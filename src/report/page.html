@@ -5,21 +5,21 @@
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onlythis report</title>
-<link rel="icon" href="__MARK_DARK__">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http%3A//www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='82' fill='%23111110'/%3E%3Cpath  fill='%23ff6429' d='M0 0H90L180 102 270 0H360L180 205Z M0 26L80 117V276H0Z M360 26L280 117V276H360Z' transform='translate(58 104) scale(1.1)'/%3E%3C/svg%3E">
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #F5F7F8; --panel: #FFFFFF; --field: #EEF1F4; --border: #D3D8E0; --text: #12151C; --muted: #545D6B;
-    --teal: #0D9488; --on-teal: #0B0D12;
-    --clean: #047857; --sloppy: #92600A; --over: #B91C1C; --broke: #BE185D; --unknown: #1D4ED8; --error: #4B5563;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --bg: #f6f3eb; --panel: #fffefa; --field: #ebe7df; --border: #d4d0c6; --text: #111110; --muted: #52514d;
+    --accent: #ba3909; --accent-fill: #ff6429; --on-accent: #111110;
+    --clean: #17703a; --sloppy: #6b5d00; --over: #b4112f; --broke: #96218f; --unknown: #5b3fc0; --error: #52514d;
+    --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0B0D12; --panel: #12151C; --field: #171A22; --border: #262B38; --text: #E8EAED; --muted: #9AA0A6;
-      --teal: #4DD0C8; --on-teal: #0B0D12;
-      --clean: #34D399; --sloppy: #FBBF24; --over: #F87171; --broke: #F472B6; --unknown: #60A5FA; --error: #AEB4BD;
+      --bg: #111110; --panel: #1b1b19; --field: #282724; --border: #393834; --text: #f6f3eb; --muted: #bcbab2;
+      --accent: #ff803f;
+      --clean: #5fd38d; --sloppy: #f2d21b; --over: #ff5c6c; --broke: #ee82e6; --unknown: #b4a7ff; --error: #bcbab2;
     }
   }
   * { box-sizing: border-box; }
@@ -27,7 +27,7 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
   main, header { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
   header { display: flex; align-items: center; gap: 14px; padding-top: 28px; }
-  header img { width: 44px; height: 44px; }
+  header img { width: 44px; height: auto; }
   h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; line-height: 1.1; }
   header p { margin: 0; color: var(--muted); }
   h2 { font-size: 18px; margin: 32px 0 10px; }
@@ -73,12 +73,12 @@
   .cell[aria-current] { border-color: var(--text); }
   .absent { color: var(--muted); font-size: 12px; text-align: center; white-space: nowrap; }
   .absent .shape { vertical-align: -1px; margin-right: 6px; }
-  :focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   #detail { padding: 4px 20px 20px; margin-top: 24px; }
   .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
   .detail-head h2 { margin: 0; font-family: var(--mono); font-size: 17px; overflow-wrap: anywhere; }
-  .primary { background: var(--teal); color: var(--on-teal); border: 0; border-radius: 6px; padding: 7px 14px; font: 600 14px var(--sans); cursor: pointer; }
+  .primary { background: var(--accent-fill); color: var(--on-accent); border: 0; border-radius: 6px; padding: 7px 14px; font: 600 14px var(--sans); cursor: pointer; }
   .facts { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; margin: 12px 0; font-variant-numeric: tabular-nums; }
   .facts small { display: block; font-size: 11px; }
   .error-box, .note { border: 1px solid var(--over); border-radius: 6px; padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -98,7 +98,7 @@
   .block .label { font: 11px var(--mono); color: var(--muted); }
   .block pre { border-radius: 6px; padding: 8px 12px; max-height: 320px; overflow: auto; }
   .assistant pre, .user pre { border: 1px solid var(--border); font-family: var(--sans); font-size: 14px; }
-  .call pre { background: var(--field); border-left: 3px solid var(--teal); font-weight: 600; }
+  .call pre { background: var(--field); border-left: 3px solid var(--accent); font-weight: 600; }
   .result { margin-left: 28px; }
   .result pre { background: var(--bg); border: 1px dashed var(--border); color: var(--muted); }
 
@@ -114,10 +114,7 @@
 </head>
 <body>
 <header>
-  <picture>
-    <source srcset="__MARK_DARK__" media="(prefers-color-scheme: dark)">
-    <img src="__MARK_LIGHT__" alt="mechub">
-  </picture>
+  <img src="__MARK__" alt="mechub">
   <div>
     <h1>onlythis</h1>
     <p>Did the change open only what the ticket asked for?</p>
