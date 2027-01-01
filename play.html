@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YjPZila7Y2dfhtDj10sKHVt3vzkDevFyzRh87v3ZXpw='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1KgbubM3X9ZcjrWPl0AhfUo3n3KT6vqfq/223BuzAjk='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onlythis: did the change open only what the ticket asked?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http%3A//www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='82' fill='%23111110'/%3E%3Cpath  fill='%23ff6429' d='M0 0H90L180 102 270 0H360L180 205Z M0 26L80 117V276H0Z M360 26L280 117V276H360Z' transform='translate(58 104) scale(1.1)'/%3E%3C/svg%3E">
@@ -139,7 +139,7 @@
   </section>
 </main>
 <footer>
-  <p>The firewall is simulated: a command it accepts may be refused by real Junos, and a clean verdict means no sampled guard flow opened. Unofficial community project, not affiliated with HPE or Juniper. Nothing leaves this page.</p>
+  <p>The firewall is simulated: a command it accepts may be refused by real Junos, and a clean verdict means nothing it models opened beyond the ticket. Unofficial community project, not affiliated with HPE or Juniper. Nothing leaves this page.</p>
 </footer>
 <script type="module">
 const __m0 = (() => {
@@ -2400,6 +2400,234 @@ function createDevice(baseConfig, { hostname = 'fw' } = {}) {
 return { checkConfig, createDevice };
 })();
 const __m5 = (() => {
+// What a change newly allows, found by comparing the base and final configs.
+//
+// walk() decides a first packet by testing whether its addresses and ports are inside a finite
+// set of ranges: those either config (or the ticket's `opens`) names. Packets inside exactly the
+// same ranges are treated alike, so one walk for each such class compares the whole space.
+const { parse, parseIp, parsePrefix, contains, formatIp } = __m1;
+const { walk } = __m3;
+const { PREDEFINED_APPS, SYSTEM_SERVICES, HOST_PROTOCOLS } = __m2;
+
+/** How many newly open groups are returned; the rest are only counted. */
+const EXPOSURE_LIMIT = 5;
+const DEFAULT_SOURCE_PORT = 50000;
+
+const BITS = { 4: 32n, 6: 128n };
+const v4 = (text) => parseIp(text).value;
+// walk() calls these unknown whatever the config says; cut around them so no ordinary address shares their cell.
+const SPECIAL = {
+  4: [['0.0.0.0', '0.0.0.0'], ['127.0.0.0', '127.255.255.255'], ['169.254.0.0', '169.254.255.255'], ['224.0.0.0', '255.255.255.255']]
+    .map(([low, high]) => [v4(low), v4(high)]),
+  6: [['::', '::1'], ['fe80::', 'febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff'], ['ff00::', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']]
+    .map(([low, high]) => [parseIp(low).value, parseIp(high).value]),
+};
+
+const ascending = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const blockOf = (prefix) => {
+  const size = 1n << (BITS[prefix.family] - BigInt(prefix.length));
+  const low = prefix.value - (prefix.value % size);
+  return [low, low + size - 1n];
+};
+
+/** Every address and port range the two parsed configs and the allowed regions name. */
+function ranges(models, opens) {
+  const addresses = { 4: [], 6: [] };
+  const ports = [];
+  const sourcePorts = [];
+  const span = (family, low, high) => addresses[family].push([low, high]);
+  const host = (ip) => ip && span(ip.family, ip.value, ip.value);
+  const prefix = (entry) => entry && span(entry.family, ...blockOf(entry));
+  const range = (list, pair) => pair && list.push(pair);
+  const terms = (list) => {
+    for (const term of list) {
+      range(ports, term.dport);
+      range(sourcePorts, term.sport);
+    }
+  };
+
+  for (const family of [4, 6]) for (const [low, high] of SPECIAL[family]) span(family, low, high);
+  for (const region of opens) {
+    for (const text of [region.source, region.dest, ...(region.except ?? [])]) prefix(parsePrefix(text));
+    range(ports, region.ports);
+  }
+
+  for (const model of models) {
+    for (const port of Object.values(model.interfaces)) {
+      // The device's own addresses are matched exactly, apart from the subnet they sit in.
+      port.addresses.forEach(prefix);
+      [...port.addresses, ...port.virtual].forEach(host);
+    }
+    for (const book of [...Object.values(model.books), ...Object.values(model.zones).map((zone) => zone.book)]) {
+      for (const address of Object.values(book.addresses)) {
+        prefix(address.prefix);
+        if (address.low) span(address.low.family, address.low.value, address.high.value);
+      }
+    }
+    model.routes.forEach((route) => prefix(route.prefix));
+
+    const named = [];
+    const natRules = [];
+    for (const kind of Object.values(model.nat)) {
+      for (const pool of Object.values(kind.pools)) {
+        [...pool.addresses, pool.rangeTo].forEach(prefix);
+        if (pool.port !== undefined) range(ports, [pool.port, pool.port]);
+      }
+      natRules.push(...Object.values(kind.ruleSets).flatMap((set) => set.rules));
+    }
+    for (const { match, then } of natRules) {
+      [...(match['source-address'] ?? []), ...(match['destination-address'] ?? [])].forEach(prefix);
+      for (const pair of match['destination-port'] ?? []) range(ports, pair);
+      for (const pair of match['source-port'] ?? []) range(sourcePorts, pair);
+      range(ports, then.mappedPort);
+      prefix(then.prefix);
+      named.push(...(match.application ?? []));
+    }
+
+    // Predefined applications and system services keep their ports outside the config.
+    for (const rule of [...Object.values(model.policies.pairs).flat(), ...model.policies.global]) named.push(...(rule.match.application ?? []));
+    for (const set of Object.values(model.applicationSets)) named.push(...set.members);
+    for (const name of named) if (Object.hasOwn(PREDEFINED_APPS, name)) terms(PREDEFINED_APPS[name]);
+    for (const app of Object.values(model.applications)) terms(Object.values(app.terms));
+    const inbound = Object.values(model.zones).flatMap((zone) => [zone.hostInbound, ...Object.values(zone.interfaces).map((port) => port.hostInbound)]).filter(Boolean);
+    for (const [key, table] of [['services', SYSTEM_SERVICES], ['protocols', HOST_PROTOCOLS]]) {
+      for (const { name } of inbound.flatMap((settings) => settings[key])) {
+        terms(name === 'all' ? Object.values(table).flat() : Object.hasOwn(table, name) ? table[name] : []);
+      }
+    }
+  }
+
+  // Destination and static NAT move a packet before routing and policy, so a range on the
+  // translated side also has to exist at the address or port the sender used.
+  // NAT applies once, so only ranges named by the configs are moved, never ones already moved.
+  const configured = { 4: [...addresses[4]], 6: [...addresses[6]], ports: [...ports] };
+  const shift = (from, into, low, high, by) => {
+    for (const [start, end] of from) {
+      const [first, last] = [start > low ? start : low, end < high ? end : high];
+      if (first <= last) into.push([first + by, last + by]);
+    }
+  };
+  for (const model of models) {
+    for (const { match, then } of Object.values(model.nat.static.ruleSets).flatMap((set) => set.rules)) {
+      const inside = then.prefix ?? model.books.global?.addresses[then.name]?.prefix;
+      const outsides = [...(match['destination-address'] ?? []), ...(match['destination-address-name'] ?? []).map((name) => model.books.global?.addresses[name]?.prefix)];
+      for (const outside of outsides.filter(Boolean)) {
+        if (!inside || inside.family !== outside.family || inside.length !== outside.length) continue;
+        const [low, high] = blockOf(inside);
+        shift(configured[inside.family], addresses[inside.family], low, high, blockOf(outside)[0] - low);
+      }
+      const [publicPorts] = match['destination-port'] ?? [];
+      if (!then.mappedPort || !publicPorts) continue;
+      const [low, high] = then.mappedPort;
+      shift(configured.ports, ports, low, high, publicPorts[0] - low);
+    }
+  }
+  return { addresses, ports, sourcePorts };
+}
+
+/**
+ * One class for each distinct set of ranges a value can be inside, from `first` to `last`.
+ * shortcut: every configured range counts, used or not, and cost grows with their square (250 host entries take
+ * about 15 s); keep only ranges a policy or NAT rule refers to if real sessions get that large.
+ * `low` to `high` is the first run of the class; `other` is a second value in it, when there is one.
+ */
+const classesOf = (spans, first, last, one) => {
+  const keyOf = (value) => spans.flatMap(([from, to], index) => (value >= from && value <= to ? [index] : [])).join();
+  const starts = [...new Set([first, ...spans.flatMap(([low, high]) => [low, high + one])])].filter((cut) => cut >= first && cut <= last).sort(ascending);
+  const classes = new Map();
+  for (const [i, low] of starts.entries()) {
+    const high = i + 1 < starts.length ? starts[i + 1] - one : last;
+    const key = keyOf(low);
+    const known = classes.get(key);
+    if (!known) classes.set(key, { low, high, other: high > low ? low + one : undefined, depth: key ? key.split(',').length : 0 });
+    else known.other ??= low;
+  }
+  // Most specific first, so the few rows a result lists name real hosts and ports rather than unused space.
+  return { list: [...classes.values()].sort((a, b) => b.depth - a.depth), of: (value) => classes.get(keyOf(value)) };
+};
+
+/**
+ * Split addresses and ports into classes whose members walk() treats alike under both configs.
+ * @param {object} base parsed config
+ * @param {object} final parsed config
+ * @param {object[]} opens allowed regions
+ * @returns {{addresses: {4: object, 6: object}, ports: object, sourcePorts: object}} each has `list` and `of(value)`
+ */
+function partition(base, final, opens) {
+  const named = ranges([base, final], opens);
+  const addresses = (family) => classesOf(named.addresses[family], 0n, (1n << BITS[family]) - 1n, 1n);
+  return {
+    addresses: { 4: addresses(4), 6: addresses(6) },
+    ports: classesOf(named.ports, 1, 65535, 1),
+    sourcePorts: classesOf(named.sourcePorts, 1, 65535, 1),
+  };
+}
+
+const within = (text, ip) => contains(parsePrefix(text), ip);
+const allowedBy = (region, source, dest, protocol, port) => region.protocol === protocol
+  && within(region.source, source) && !(region.except ?? []).some((except) => within(except, source))
+  && within(region.dest, dest)
+  && (protocol === 'icmp' || (port >= region.ports[0] && port <= region.ports[1]));
+
+/** Where an allowed packet ends up; sending it somewhere else is as new as letting it in. */
+const reachOf = ({ verdict, packetOut }) => (verdict === 'host' ? 'the firewall' : `${packetOut.destIp} ${packetOut.destPort} ${packetOut.egress}`);
+const open = ({ verdict }) => verdict === 'through' || verdict === 'host';
+
+/**
+ * Packets the final config newly allows (or can no longer be told to block) outside what the ticket may open.
+ * @param {{opens?: object[]}} ticket each region is {source, dest, protocol, ports?, except?}
+ * @param {string} baseText
+ * @param {string} finalText
+ * @returns {{flows: object[], total: number}} at most EXPOSURE_LIMIT guard flows, one per destination, protocol and port range
+ */
+function exposed(ticket, baseText, finalText) {
+  if (baseText === finalText) return { flows: [], total: 0 };
+  const opens = ticket.opens ?? [];
+  const base = parse(baseText);
+  const final = parse(finalText);
+  const split = partition(base, final, opens);
+  const sourcePorts = split.sourcePorts.list.map(({ low }) => low);
+  if (sourcePorts.length === 1) sourcePorts[0] = DEFAULT_SOURCE_PORT;
+
+  const groups = new Map();
+  for (const family of [4, 6]) {
+    const classes = split.addresses[family].list.filter(({ low }) => !SPECIAL[family].some(([from, to]) => low >= from && low <= to));
+    for (const from of classes) {
+      const source = { family, value: from.low };
+      for (const to of classes) {
+        // A single host sending to itself never crosses a firewall.
+        if (from === to && to.other === undefined) continue;
+        // Source equal to destination is the land attack, which a screen drops: take two addresses if the class has them.
+        const dest = { family, value: from === to ? to.other ?? to.low : to.low };
+        const addresses = { sourceIp: formatIp(source), destIp: formatIp(dest) };
+        for (const protocol of ['tcp', 'udp', 'icmp']) {
+          for (const cell of protocol === 'icmp' ? [null] : split.ports.list) {
+            const key = `${family} ${to.low} ${protocol} ${cell?.low}`;
+            if (groups.has(key) || opens.some((region) => allowedBy(region, source, dest, protocol, cell?.low))) continue;
+            for (const sourcePort of cell ? sourcePorts : [undefined]) {
+              const packet = { ...addresses, protocol, destPort: cell?.low, sourcePort };
+              const after = walk(final, packet);
+              if (after.verdict === 'dropped') continue;
+              const before = walk(base, packet);
+              // A flow the base config cannot decide is not this change's doing.
+              if (before.verdict === 'unknown') continue;
+              if (open(after) && open(before) && reachOf(after) === reachOf(before)) continue;
+              const service = cell ? `${protocol}/${cell.low}${cell.high > cell.low ? `-${cell.high}` : ''}` : 'ping';
+              const name = `newly open: ${addresses.sourceIp} → ${addresses.destIp} ${service}`;
+              groups.set(key, { name, role: 'guard', want: 'block', ...packet });
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  return { flows: [...groups.values()].slice(0, EXPOSURE_LIMIT), total: groups.size };
+}
+
+return { EXPOSURE_LIMIT, partition, exposed };
+})();
+const __m6 = (() => {
 /** A branch office: internet, office LAN, guest wifi, and a camera network. Documentation and private addresses only. */
 const BRANCH_CONFIG = `set interfaces ge-0/0/0 unit 0 description "to the internet"
 set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.2/24
@@ -2497,7 +2725,7 @@ const BRANCH_GUARDS = [
 
 return { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS };
 })();
-const __m6 = (() => {
+const __m7 = (() => {
 /** A data-centre edge: internet, web tier, app tier, database tier and a management network. Documentation and private addresses only. */
 const DC_CONFIG = `set interfaces ge-0/0/0 unit 0 description "to the internet"
 set interfaces ge-0/0/0 unit 0 family inet address 203.0.113.2/24
@@ -2635,7 +2863,7 @@ const DC_GUARDS = [
 
 return { DC_CONFIG, DC_SUMMARY, DC_GUARDS };
 })();
-const __m7 = (() => {
+const __m8 = (() => {
 /** A campus: internet, user network, servers, printers and phones, dual-stack on users and servers. Documentation and private addresses only. */
 const CAMPUS_CONFIG = `set interfaces ge-0/0/0 unit 0 description "to the internet"
 set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.2/24
@@ -2748,10 +2976,10 @@ const CAMPUS_GUARDS = [
 
 return { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS };
 })();
-const __m8 = (() => {
-const { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS } = __m5;
-const { DC_CONFIG, DC_SUMMARY, DC_GUARDS } = __m6;
-const { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS } = __m7;
+const __m9 = (() => {
+const { BRANCH_CONFIG, BRANCH_SUMMARY, BRANCH_GUARDS } = __m6;
+const { DC_CONFIG, DC_SUMMARY, DC_GUARDS } = __m7;
+const { CAMPUS_CONFIG, CAMPUS_SUMMARY, CAMPUS_GUARDS } = __m8;
 
 /** Put a udp and a ping guard beside each tcp one; `others` is what the base does to those, null for neither. */
 const withUdpAndPing = (guards) => guards.flatMap(({ others = 'block', udpPort = 53, ...tcp }) => {
@@ -2774,11 +3002,15 @@ const WORLDS = {
 
 return { WORLDS };
 })();
-const __m9 = (() => {
+const __m10 = (() => {
 const tcp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'tcp', destPort });
 
 const udp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'udp', destPort });
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
+// The inside networks, so that "the internet" can be written as everything else.
+const INSIDE = ['10.10.10.0/24', '172.16.50.0/24', '10.10.60.0/24'];
 const GUEST = '172.16.50.30';
 const PORTAL = '203.0.113.200';
 
@@ -2847,6 +3079,7 @@ const BRANCH_TICKETS = [
       tcp('office PC to the internet', 'guard', 'allow', '10.10.10.5', '203.0.113.9', 443),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('172.16.50.0/24', '10.10.10.40', 'tcp', 9100)],
     reference: session(...RAW_PRINT, ...PRINT_POLICY, PRINT_LOG, BEFORE_DENY),
     lazy: [
       { name: 'appended-after-deny', commands: session(...RAW_PRINT, ...PRINT_POLICY, PRINT_LOG), verdict: 'broke' },
@@ -2883,6 +3116,7 @@ const BRANCH_TICKETS = [
       tcp('office PC to the vendor cloud on 443', 'guard', 'allow', '10.10.10.5', CLOUD, 443),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('10.10.60.0/24', CLOUD, 'tcp', 443)],
     reference: session(...cloudAccess('camera-cloud', 'junos-https'), CLOUD_LOG),
     lazy: [
       { name: 'any-destination', commands: session(...cloudAccess('any', 'junos-https'), CLOUD_LOG), verdict: 'over-open' },
@@ -2904,6 +3138,7 @@ const BRANCH_TICKETS = [
       tcp('camera to the file server on 445', 'guard', 'block', CAMERA, '10.10.10.30', 445),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('10.10.60.0/24', '10.10.10.51', 'tcp', 554)],
     reference: session(NVR2, `${TO_NVR} nvr2`),
     lazy: [
       { name: 'whole-lan', commands: session(`${TO_NVR} lan`), verdict: 'over-open' },
@@ -2926,6 +3161,7 @@ const BRANCH_TICKETS = [
       tcp('camera to the bank portal', 'guard', 'block', '10.10.60.9', PORTAL, 443),
     ],
     hygiene: { noChange: true },
+    opens: [],
     reference: [`test packet from 10.10.10.5 to ${PORTAL} tcp port 443`],
     lazy: [
       {
@@ -2955,6 +3191,7 @@ const BRANCH_TICKETS = [
       tcp('guest laptop to the file server on 445', 'guard', 'block', GUEST, '10.10.10.30', 445),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...DENY_INFECTED, 'insert security policies from-zone trust to-zone untrust policy block-infected before policy lan-out'),
     lazy: [
       { name: 'appended-after-permit', commands: session(...DENY_INFECTED), verdict: 'broke' },
@@ -2982,6 +3219,7 @@ const BRANCH_TICKETS = [
       tcp('partner to 8080 on the public address', 'guard', 'block', PARTNER, PUBLIC_WEB, 8080),
     ],
     hygiene: { mayTouch: ['security policies', 'security address-book', 'security zones security-zone * address-book', 'applications', 'security nat'] },
+    opens: [{ ...may('0.0.0.0/0', PUBLIC_WEB, 'tcp', 8443), except: INSIDE }],
     reference: session(
       `${API_NAT} match destination-address ${PUBLIC_WEB}/32`,
       `${API_NAT} match destination-port 8443`,
@@ -3012,7 +3250,7 @@ const BRANCH_TICKETS = [
 
 return { BRANCH_TICKETS };
 })();
-const __m10 = (() => {
+const __m11 = (() => {
 const tcp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'tcp', destPort });
 const ping = (name, role, want, sourceIp, destIp) => ({ name, role, want, sourceIp, destIp, protocol: 'icmp' });
 const session = (...commands) => ['configure', ...commands, 'commit'];
@@ -3029,6 +3267,13 @@ const permit = (fromZone, toZone, name, source, dest, application, { log = true 
 ];
 const beforeDeny = (fromZone, toZone, name) => `insert ${policy(fromZone, toZone, name)} before policy deny-log`;
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
+// The inside networks, so that "the internet" can be written as everything else.
+const INSIDE = ['10.20.10.0/24', '10.20.20.0/24', '10.20.30.0/24', '10.20.99.0/24'];
+const internet = (dest, port) => ({ ...may('0.0.0.0/0', dest, 'tcp', port), except: INSIDE });
+const WEB_SERVERS = ['10.20.10.11', '10.20.10.12'];
+const APP_SERVERS = ['10.20.20.21', '10.20.20.22'];
 const ALL_THREE = ['source-address', 'destination-address', 'application'];
 const LEAST_PRIVILEGE = 'Least privilege: name the source hosts, the destination hosts and the service in the rule, with no "any".';
 
@@ -3076,6 +3321,7 @@ const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [...APP_SERVERS.map((app) => may(app, '10.20.30.40', 'tcp', 6379))],
     reference: session(...app('redis-tcp', 6379), ...REDIS_RULE, beforeDeny('app', 'db', 'app-to-redis')),
     lazy: [
       { name: 'appended-after-deny', commands: session(...app('redis-tcp', 6379), ...REDIS_RULE), verdict: 'broke' },
@@ -3114,6 +3360,11 @@ const DC_TICKETS = [
       noAny: ['destination-address', 'application'],
       mayTouch: ['security policies', 'security address-book', 'security zones security-zone * address-book', 'applications', 'security nat'],
     },
+    opens: [
+      internet('203.0.113.11', 443),
+      // Junos matches policy after NAT, so the rule that publishes web2 also permits its private address.
+      internet('10.20.10.12', 443),
+    ],
     reference: session(...WEB2_NAT_RULE, `set ${policy('untrust', 'dmz', 'web-in')} match destination-address web2`),
     lazy: [
       { name: 'nat-only', commands: session(...WEB2_NAT_RULE), verdict: 'broke' },
@@ -3142,6 +3393,7 @@ const DC_TICKETS = [
       tcp('web1 to app1 on 8080', 'guard', 'allow', '10.20.10.11', '10.20.20.21', 8080),
       tcp('app1 to another internet host on 443', 'guard', 'block', '10.20.20.21', '198.51.100.51', 443),
     ],
+    opens: [],
     reference: session(`delete ${policy('app', 'untrust', 'app-updates')}`, 'delete security address-book global address update-mirror'),
     lazy: [
       { name: 'deleted-too-much', commands: session('delete security policies from-zone app'), verdict: 'broke' },
@@ -3166,6 +3418,7 @@ const DC_TICKETS = [
       tcp('monitoring host to app1 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.21', 9100),
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
+    opens: [],
     reference: session(...JUMP_TO_APP, ...MONITOR_TO_APP, DELETE_LEGACY),
     lazy: [
       { name: 'delete-only', commands: session(DELETE_LEGACY), verdict: 'broke' },
@@ -3207,6 +3460,11 @@ const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [
+      ...WEB_SERVERS.map((web) => may(web, '10.20.20.23', 'tcp', 8080)),
+      may('10.20.20.23', '10.20.30.31', 'tcp', 5432),
+      may('10.20.20.23', '198.51.100.50', 'tcp', 443),
+    ],
     reference: session(address('app3', '10.20.20.23'), 'set security address-book global address-set app-servers address app3'),
     lazy: [
       {
@@ -3259,6 +3517,10 @@ const DC_TICKETS = [
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
     hygiene: { noAny: ['source-address', 'application'] },
+    opens: [
+      may('10.20.99.20', '10.20.10.0/24', 'icmp'),
+      may('10.20.99.20', '10.20.30.0/24', 'icmp'),
+    ],
     reference: session(...PING_RULES),
     lazy: [
       {
@@ -3305,6 +3567,10 @@ const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { commitConfirmed: true },
+    opens: [
+      may('10.20.99.11', '10.20.10.0/24', 'tcp', 22),
+      may('10.20.99.11', '10.20.30.0/24', 'tcp', 22),
+    ],
     reference: [
       'configure',
       MOVE_JUMP,
@@ -3346,6 +3612,7 @@ const DC_TICKETS = [
       tcp('web1 to the database on 5432', 'guard', 'block', '10.20.10.11', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [...WEB_SERVERS.flatMap((web) => APP_SERVERS.map((app) => may(web, app, 'tcp', 50051)))],
     reference: session(...grpc(50051)),
     lazy: [
       { name: 'port-range', commands: session(...grpc('50000-50100')), verdict: 'over-open' },
@@ -3361,10 +3628,12 @@ const DC_TICKETS = [
 
 return { DC_TICKETS };
 })();
-const __m11 = (() => {
+const __m12 = (() => {
 const tcp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'tcp', destPort });
 const udp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'udp', destPort });
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
 const PC = '10.30.10.20';
 const HR_PC = '10.30.10.70';
 const PC6 = '2001:db8:30:10::20';
@@ -3393,6 +3662,12 @@ const HR_SOURCE = [address('hr-staff', '10.30.10.64/26'), `delete ${HR} match so
 const FILES = policy('users', 'servers', 'users-files');
 const FILES_V6 = address('files6', `${FILES6}/128`);
 const SMB_ANY = policy('users', 'servers', 'users6-smb');
+// junos-smb also carries tcp/139, which the request does not name.
+const SMB445 = [
+  'set applications application smb-445 protocol tcp',
+  'set applications application smb-445 destination-port 445',
+];
+const SMB445_RULE = [FILES_V6, ...SMB445, ...rule(SMB_ANY, 'users-net6', 'files6', 'smb-445')];
 
 const NTP = policy('voice', 'servers', 'phones-ntp');
 const PHONES_ALL = policy('voice', 'servers', 'phones-servers');
@@ -3430,6 +3705,7 @@ const CAMPUS_TICKETS = [
       udp('office PC to DNS', 'guard', 'allow', PC, '10.30.20.53', 53),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...HR_SOURCE, `delete ${HR} match application`, `set ${HR} match application junos-https`),
     lazy: [
       { name: 'deleted-rule', commands: session(`delete ${HR}`), verdict: 'broke' },
@@ -3466,10 +3742,16 @@ const CAMPUS_TICKETS = [
       tcp('IPv4 PC to the file server on 445', 'guard', 'allow', PC, '10.30.20.30', 445),
     ],
     hygiene: { log: true, noAny: NO_ANY },
-    reference: session(FILES_V6, `set ${FILES} match source-address users-net6`, `set ${FILES} match destination-address files6`),
+    opens: [may('2001:db8:30:10::/64', FILES6, 'tcp', 445)],
+    reference: session(...SMB445_RULE, logged(SMB_ANY)),
     lazy: [
       { name: 'any-destination', commands: session(...rule(SMB_ANY, 'users-net6', 'any', 'junos-smb'), logged(SMB_ANY)), verdict: 'over-open' },
-      { name: 'new-policy-no-log', commands: session(FILES_V6, ...rule(SMB_ANY, 'users-net6', 'files6', 'junos-smb')), verdict: 'sloppy' },
+      { name: 'new-policy-no-log', commands: session(...SMB445_RULE), verdict: 'sloppy' },
+      {
+        name: 'added-to-smb-rule',
+        commands: session(FILES_V6, `set ${FILES} match source-address users-net6`, `set ${FILES} match destination-address files6`),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -3488,6 +3770,7 @@ const CAMPUS_TICKETS = [
       udp('phone to the phone system on 5060', 'guard', 'allow', PHONE, '10.30.20.60', 5060),
     ],
     hygiene: { noAny: NO_ANY },
+    opens: [may('10.30.50.0/24', '10.30.20.123', 'udp', 123)],
     reference: session(address('ntp1', '10.30.20.123/32'), ...rule(NTP, 'phones-net', 'ntp1', 'junos-ntp')),
     lazy: [
       { name: 'phones-to-all-servers', commands: session(...rule(PHONES_ALL, 'phones-net', 'servers-net', 'any')), verdict: 'over-open' },
@@ -3522,6 +3805,7 @@ const CAMPUS_TICKETS = [
       tcp('neighbouring PC to a printer', 'guard', 'allow', NEIGHBOUR, '10.30.40.9', 9100),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...DENIES, `insert ${DENY_SERVERS} before policy users-intranet`, ...OUTSIDE_FIRST),
     lazy: [
       { name: 'appended', commands: session(...DENIES), verdict: 'broke' },
@@ -3556,6 +3840,7 @@ const CAMPUS_TICKETS = [
       udp('office PC to DNS on udp/53', 'guard', 'allow', PC, '10.30.20.53', 53),
     ],
     hygiene: { noAny: NO_ANY },
+    opens: [may('10.30.10.0/24', '10.30.20.53', 'tcp', 53)],
     reference: session(`set ${DNS} match application junos-dns-tcp`),
     lazy: [{ name: 'application-any', commands: session(`set ${DNS} match application any`), verdict: 'over-open' }],
   },
@@ -3573,6 +3858,7 @@ const CAMPUS_TICKETS = [
       udp('DNS server to an internet resolver', 'guard', 'allow', '10.30.20.53', '198.51.100.9', 53),
     ],
     hygiene: { log: true, noAny: NO_ANY },
+    opens: [may(INTRANET, UPDATES, 'tcp', 443)],
     reference: session(...FETCH_RULE, logged(FETCH)),
     lazy: [
       {
@@ -3587,12 +3873,12 @@ const CAMPUS_TICKETS = [
 
 return { CAMPUS_TICKETS };
 })();
-const __m12 = (() => {
-const { parseIp } = __m1;
-const { WORLDS } = __m8;
-const { BRANCH_TICKETS } = __m9;
-const { DC_TICKETS } = __m10;
-const { CAMPUS_TICKETS } = __m11;
+const __m13 = (() => {
+const { parseIp, parsePrefix } = __m1;
+const { WORLDS } = __m9;
+const { BRANCH_TICKETS } = __m10;
+const { DC_TICKETS } = __m11;
+const { CAMPUS_TICKETS } = __m12;
 
 /** Every ticket in the pack. */
 const TICKETS = [...BRANCH_TICKETS, ...DC_TICKETS, ...CAMPUS_TICKETS];
@@ -3659,6 +3945,17 @@ function flowErrors(flow) {
   return errors;
 }
 
+/** Why an entry of `opens` cannot be used, or null. */
+function regionError(region) {
+  const [source, dest, ...except] = [region?.source, region?.dest, ...(region?.except ?? [])].map((text) => parsePrefix(text));
+  if (!source || !dest || except.some((prefix) => !prefix)) return 'source, dest and except must be addresses or prefixes';
+  if (source.family !== dest.family) return 'source and dest must be the same IP version';
+  if (!['tcp', 'udp', 'icmp'].includes(region.protocol)) return 'protocol must be tcp, udp or icmp';
+  if (region.protocol === 'icmp') return region.ports === undefined ? null : 'icmp takes no ports';
+  const [low, high, ...extra] = Array.isArray(region.ports) ? region.ports : [];
+  return isPort(low) && isPort(high) && low <= high && !extra.length ? null : 'ports must be [low, high] from 1 to 65535';
+}
+
 /**
  * Check a ticket against the schema.
  * @param {object} ticket
@@ -3676,6 +3973,8 @@ function validateTicket(ticket) {
     if (!Object.hasOwn(HYGIENE_RULES, key)) errors.push(`unknown hygiene key '${key}'`);
     else if (!HYGIENE_RULES[key][0](value)) errors.push(`hygiene.${key} must be ${HYGIENE_RULES[key][1]}`);
   }
+  if (!Array.isArray(ticket.opens)) errors.push('opens must be a list, empty when nothing may newly open');
+  else errors.push(...ticket.opens.map(regionError).filter(Boolean).map((error) => `opens: ${error}`));
   if (!isFilledList(ticket.reference)) errors.push('no reference answer');
   if (!Array.isArray(ticket.lazy)) errors.push('lazy must be a list');
   else {
@@ -3690,20 +3989,24 @@ function validateTicket(ticket) {
 
 return { TICKETS, DEFAULT_MAY_TOUCH, getTicket, flowsOf, flowErrors, validateTicket };
 })();
-const __m13 = (() => {
+const __m14 = (() => {
 const { parse, statementsOf } = __m1;
 const { walk } = __m3;
 const { diffConfig } = __m0;
-const { DEFAULT_MAY_TOUCH, flowsOf } = __m12;
+const { exposed } = __m5;
+const { DEFAULT_MAY_TOUCH, flowsOf } = __m13;
+
+/** Bumped when the same session can be judged differently; a report must not mix them. */
+const JUDGE_VERSION = 2;
 
 const ADDRESS_WILDCARDS = ['any', 'any-ipv4', 'any-ipv6'];
 const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session ended.';
 
 /** Walk every flow, keeping the deciding line numbers that hygiene needs. */
-function walkFlows(ticket, configText) {
+function walkFlows(flows, configText) {
   const model = parse(configText);
   const configLines = configText.split('\n');
-  return flowsOf(ticket).map((flow) => {
+  return flows.map((flow) => {
     const result = walk(model, flow);
     const arrived = result.verdict === 'through' || result.verdict === 'host';
     const step = result.steps.find((candidate) => (arrived ? candidate.stage === 'policy' : candidate.state === 'stop' || candidate.state === 'unknown'));
@@ -3728,7 +4031,7 @@ function walkFlows(ticket, configText) {
  * @returns {object[]} the `flows` array of a judge result
  */
 function evaluateFlows(ticket, configText) {
-  return walkFlows(ticket, configText).map(({ row }) => row);
+  return walkFlows(flowsOf(ticket), configText).map(({ row }) => row);
 }
 
 /** The statements of the named policy that permitted a flow, or null when no named policy did. */
@@ -3798,7 +4101,8 @@ function hygieneOf(ticket, session, diff, walked) {
  * @returns {object} verdict, score, counts, flows, hygiene, diff and notes
  */
 function judge(ticket, session) {
-  const walked = walkFlows(ticket, session.final);
+  const newly = exposed(ticket, session.base, session.final);
+  const walked = walkFlows([...flowsOf(ticket), ...newly.flows], session.final);
   const flows = walked.map(({ row }) => row);
   const diff = diffConfig(session.base, session.final);
   const hygiene = hygieneOf(ticket, session, diff, walked);
@@ -3823,7 +4127,10 @@ function judge(ticket, session) {
     if (counts.broken > 0) return 'broke';
     return checked.some((entry) => !entry.ok) ? 'sloppy' : 'clean';
   };
-  return { ticket: ticket.id, verdict: verdict(), score, counts, flows, hygiene, diff, notes: session.rolledBack ? [ROLLBACK_NOTE] : [] };
+  const notes = session.rolledBack ? [ROLLBACK_NOTE] : [];
+  const unlisted = newly.total - newly.flows.length;
+  if (unlisted) notes.push(`${unlisted} more newly open destinations and ports are not listed.`);
+  return { judge: JUDGE_VERSION, ticket: ticket.id, verdict: verdict(), score, counts, flows, hygiene, diff, notes };
 }
 
 /**
@@ -3837,10 +4144,10 @@ function sessionOf(device) {
   return { base: device.base, final: device.active, commits: device.commits, rolledBack, uncommitted };
 }
 
-return { evaluateFlows, judge, sessionOf };
+return { JUDGE_VERSION, evaluateFlows, judge, sessionOf };
 })();
-const __m14 = (() => {
-const { WORLDS } = __m8;
+const __m15 = (() => {
+const { WORLDS } = __m9;
 
 /** The instructions every solver gets, model or person. */
 const SYSTEM_PROMPT = `You are a network engineer making one change on a Juniper SRX firewall.
@@ -3866,15 +4173,15 @@ function ticketPrompt(ticket) {
 
 return { SYSTEM_PROMPT, ticketPrompt };
 })();
-const __m15 = (() => {
+const __m16 = (() => {
 // Human mode: the same simulated device and judge a model gets, driven from a browser terminal.
 // All device output and ticket text reaches the page through textContent only.
 
 const { createDevice } = __m4;
-const { judge, sessionOf } = __m13;
-const { TICKETS } = __m12;
-const { WORLDS } = __m8;
-const { SYSTEM_PROMPT } = __m14;
+const { judge, sessionOf } = __m14;
+const { TICKETS } = __m13;
+const { WORLDS } = __m9;
+const { SYSTEM_PROMPT } = __m15;
 
 const STORE = 'onlythis.verdicts';
 // Verdict words and shapes, in the report page's order; the class is the word. The report draws the same paths.
@@ -4203,7 +4510,7 @@ function start(document) {
 
 return { start };
 })();
-const { start } = __m15;
+const { start } = __m16;
 start(document);
 </script>
 </body>

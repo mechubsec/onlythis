@@ -20,3 +20,6 @@ if it is stale. The design is in [docs/superpowers/specs](docs/superpowers/specs
 Add an object to `src/tickets/<network>.js` (copy a neighbour), then run
 `node bin/onlythis.mjs selftest` and `node build.mjs`. A request must state every
 standard it is judged on, and must not hint at the trap.
+
+`opens` is part of the answer key: what the request grants at most, as the sender
+addresses it. Write it from the request, not from the reference answer.

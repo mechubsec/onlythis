@@ -108,7 +108,8 @@ test('the known limits are on the page', () => {
   const html = buildReport(RUNS, { generatedAt: 'now' });
   for (const sentence of [
     'The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.',
-    'Guard flows sample the space. A clean verdict means no sampled guard opened.',
+    'Newly open traffic is found for the first packet of tcp, udp and ping, as the simulator walks it.',
+    'Breakage is only sampled: traffic newly blocked is seen when a goal or guard flow names it.',
     'packetwalk walks the first packet of a new session from static config. Its own limits apply.',
     'One run per model per ticket unless you use <code>--repeat</code>. Without repeats there is no variance estimate.',
     'The spread between repeats is a standard deviation from a few runs, not a confidence interval.',
@@ -229,4 +230,19 @@ test('no spread without two complete passes; a made-up repeat number is the firs
   const [row] = leaderboard([run('a', 't', 'clean', 100), run('a', 't', 'broke', 0, { repeat: '2', startedAt: '2026-12-25' })]);
   assert.equal(row.spread, null);
   assert.equal(row.counts.broke, 1);
+});
+
+test('cli refuses runs scored by different judge versions', async (t) => {
+  const directory = scratch(t);
+  const { error } = quiet(t);
+  mkdirSync(join(directory, 'm'));
+  const old = run('m', 'a', 'clean', 100);
+  const current = run('m', 'b', 'clean', 100);
+  current.result.judge = 2;
+  writeFileSync(join(directory, 'm', 'a.json'), JSON.stringify(old));
+  writeFileSync(join(directory, 'm', 'b.json'), JSON.stringify(current));
+  const out = join(directory, 'out.html');
+  assert.equal(await main([directory, '-o', out]), 1);
+  assert.equal(existsSync(out), false);
+  assert.match(error.mock.calls[0].arguments[0], /different judge versions \(1, 2\).*rejudge/);
 });

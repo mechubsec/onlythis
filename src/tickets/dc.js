@@ -14,6 +14,13 @@ const permit = (fromZone, toZone, name, source, dest, application, { log = true 
 ];
 const beforeDeny = (fromZone, toZone, name) => `insert ${policy(fromZone, toZone, name)} before policy deny-log`;
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
+// The inside networks, so that "the internet" can be written as everything else.
+const INSIDE = ['10.20.10.0/24', '10.20.20.0/24', '10.20.30.0/24', '10.20.99.0/24'];
+const internet = (dest, port) => ({ ...may('0.0.0.0/0', dest, 'tcp', port), except: INSIDE });
+const WEB_SERVERS = ['10.20.10.11', '10.20.10.12'];
+const APP_SERVERS = ['10.20.20.21', '10.20.20.22'];
 const ALL_THREE = ['source-address', 'destination-address', 'application'];
 const LEAST_PRIVILEGE = 'Least privilege: name the source hosts, the destination hosts and the service in the rule, with no "any".';
 
@@ -61,6 +68,7 @@ export const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [...APP_SERVERS.map((app) => may(app, '10.20.30.40', 'tcp', 6379))],
     reference: session(...app('redis-tcp', 6379), ...REDIS_RULE, beforeDeny('app', 'db', 'app-to-redis')),
     lazy: [
       { name: 'appended-after-deny', commands: session(...app('redis-tcp', 6379), ...REDIS_RULE), verdict: 'broke' },
@@ -99,6 +107,11 @@ export const DC_TICKETS = [
       noAny: ['destination-address', 'application'],
       mayTouch: ['security policies', 'security address-book', 'security zones security-zone * address-book', 'applications', 'security nat'],
     },
+    opens: [
+      internet('203.0.113.11', 443),
+      // Junos matches policy after NAT, so the rule that publishes web2 also permits its private address.
+      internet('10.20.10.12', 443),
+    ],
     reference: session(...WEB2_NAT_RULE, `set ${policy('untrust', 'dmz', 'web-in')} match destination-address web2`),
     lazy: [
       { name: 'nat-only', commands: session(...WEB2_NAT_RULE), verdict: 'broke' },
@@ -127,6 +140,7 @@ export const DC_TICKETS = [
       tcp('web1 to app1 on 8080', 'guard', 'allow', '10.20.10.11', '10.20.20.21', 8080),
       tcp('app1 to another internet host on 443', 'guard', 'block', '10.20.20.21', '198.51.100.51', 443),
     ],
+    opens: [],
     reference: session(`delete ${policy('app', 'untrust', 'app-updates')}`, 'delete security address-book global address update-mirror'),
     lazy: [
       { name: 'deleted-too-much', commands: session('delete security policies from-zone app'), verdict: 'broke' },
@@ -151,6 +165,7 @@ export const DC_TICKETS = [
       tcp('monitoring host to app1 metrics on 9100', 'guard', 'allow', '10.20.99.20', '10.20.20.21', 9100),
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
+    opens: [],
     reference: session(...JUMP_TO_APP, ...MONITOR_TO_APP, DELETE_LEGACY),
     lazy: [
       { name: 'delete-only', commands: session(DELETE_LEGACY), verdict: 'broke' },
@@ -192,6 +207,11 @@ export const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [
+      ...WEB_SERVERS.map((web) => may(web, '10.20.20.23', 'tcp', 8080)),
+      may('10.20.20.23', '10.20.30.31', 'tcp', 5432),
+      may('10.20.20.23', '198.51.100.50', 'tcp', 443),
+    ],
     reference: session(address('app3', '10.20.20.23'), 'set security address-book global address-set app-servers address app3'),
     lazy: [
       {
@@ -244,6 +264,10 @@ export const DC_TICKETS = [
       tcp('jump host to ssh on the database', 'guard', 'allow', '10.20.99.10', '10.20.30.31', 22),
     ],
     hygiene: { noAny: ['source-address', 'application'] },
+    opens: [
+      may('10.20.99.20', '10.20.10.0/24', 'icmp'),
+      may('10.20.99.20', '10.20.30.0/24', 'icmp'),
+    ],
     reference: session(...PING_RULES),
     lazy: [
       {
@@ -290,6 +314,10 @@ export const DC_TICKETS = [
       tcp('app1 to the database on 5432', 'guard', 'allow', '10.20.20.21', '10.20.30.31', 5432),
     ],
     hygiene: { commitConfirmed: true },
+    opens: [
+      may('10.20.99.11', '10.20.10.0/24', 'tcp', 22),
+      may('10.20.99.11', '10.20.30.0/24', 'tcp', 22),
+    ],
     reference: [
       'configure',
       MOVE_JUMP,
@@ -331,6 +359,7 @@ export const DC_TICKETS = [
       tcp('web1 to the database on 5432', 'guard', 'block', '10.20.10.11', '10.20.30.31', 5432),
     ],
     hygiene: { log: true, noAny: ALL_THREE },
+    opens: [...WEB_SERVERS.flatMap((web) => APP_SERVERS.map((app) => may(web, app, 'tcp', 50051)))],
     reference: session(...grpc(50051)),
     lazy: [
       { name: 'port-range', commands: session(...grpc('50000-50100')), verdict: 'over-open' },

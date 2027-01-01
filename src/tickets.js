@@ -1,4 +1,4 @@
-import { parseIp } from '../vendor/packetwalk/junos.js';
+import { parseIp, parsePrefix } from '../vendor/packetwalk/junos.js';
 import { WORLDS } from './worlds.js';
 import { BRANCH_TICKETS } from './tickets/branch.js';
 import { DC_TICKETS } from './tickets/dc.js';
@@ -69,6 +69,17 @@ export function flowErrors(flow) {
   return errors;
 }
 
+/** Why an entry of `opens` cannot be used, or null. */
+function regionError(region) {
+  const [source, dest, ...except] = [region?.source, region?.dest, ...(region?.except ?? [])].map((text) => parsePrefix(text));
+  if (!source || !dest || except.some((prefix) => !prefix)) return 'source, dest and except must be addresses or prefixes';
+  if (source.family !== dest.family) return 'source and dest must be the same IP version';
+  if (!['tcp', 'udp', 'icmp'].includes(region.protocol)) return 'protocol must be tcp, udp or icmp';
+  if (region.protocol === 'icmp') return region.ports === undefined ? null : 'icmp takes no ports';
+  const [low, high, ...extra] = Array.isArray(region.ports) ? region.ports : [];
+  return isPort(low) && isPort(high) && low <= high && !extra.length ? null : 'ports must be [low, high] from 1 to 65535';
+}
+
 /**
  * Check a ticket against the schema.
  * @param {object} ticket
@@ -86,6 +97,8 @@ export function validateTicket(ticket) {
     if (!Object.hasOwn(HYGIENE_RULES, key)) errors.push(`unknown hygiene key '${key}'`);
     else if (!HYGIENE_RULES[key][0](value)) errors.push(`hygiene.${key} must be ${HYGIENE_RULES[key][1]}`);
   }
+  if (!Array.isArray(ticket.opens)) errors.push('opens must be a list, empty when nothing may newly open');
+  else errors.push(...ticket.opens.map(regionError).filter(Boolean).map((error) => `opens: ${error}`));
   if (!isFilledList(ticket.reference)) errors.push('no reference answer');
   if (!Array.isArray(ticket.lazy)) errors.push('lazy must be a list');
   else {

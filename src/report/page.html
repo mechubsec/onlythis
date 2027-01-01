@@ -138,7 +138,7 @@
 
   <section id="how" class="panel">
     <h2>How to read this</h2>
-    <p>Each run changes the config of a simulated Juniper SRX. A judge then walks named flows through the final config. Goal flows are what the ticket asks for; guard flows are behaviour that must not change. The first verdict that applies wins, in this order: unknown, over-open, broke, sloppy, clean.</p>
+    <p>Each run changes the config of a simulated Juniper SRX. A judge then walks named flows through the final config. Goal flows are what the ticket asks for; guard flows are behaviour that must not change. The base and final configs are also compared, and anything newly open beyond what the ticket may open becomes a failed guard. The first verdict that applies wins, in this order: unknown, over-open, broke, sloppy, clean.</p>
     <dl>
       <dt data-chip="clean">clean</dt><dd>Every flow as wanted and every hygiene check passed.</dd>
       <dt data-chip="sloppy">sloppy</dt><dd>The traffic is right, but a standard the ticket states was not followed.</dd>
@@ -151,7 +151,8 @@
     <h3>Known limits</h3>
     <ul>
       <li>The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.</li>
-      <li>Guard flows sample the space. A clean verdict means no sampled guard opened.</li>
+      <li>Newly open traffic is found for the first packet of tcp, udp and ping, as the simulator walks it. A permit for another protocol is not seen, and neither is a spoofed source on another interface.</li>
+      <li>Breakage is only sampled: traffic newly blocked is seen when a goal or guard flow names it.</li>
       <li>packetwalk walks the first packet of a new session from static config. Its own limits apply.</li>
       <li>One run per model per ticket unless you use <code>--repeat</code>. Without repeats there is no variance estimate.</li>
       <li>The spread between repeats is a standard deviation from a few runs, not a confidence interval. Runs use temperature 0, so it does not show the spread at higher temperatures.</li>

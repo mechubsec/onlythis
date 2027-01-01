@@ -1,16 +1,20 @@
 import { parse, statementsOf } from '../vendor/packetwalk/junos.js';
 import { walk } from '../vendor/packetwalk/walk.js';
 import { diffConfig } from './diff.js';
+import { exposed } from './exposure.js';
 import { DEFAULT_MAY_TOUCH, flowsOf } from './tickets.js';
+
+/** Bumped when the same session can be judged differently; a report must not mix them. */
+export const JUDGE_VERSION = 2;
 
 const ADDRESS_WILDCARDS = ['any', 'any-ipv4', 'any-ipv6'];
 const ROLLBACK_NOTE = 'An unconfirmed commit was rolled back when the session ended.';
 
 /** Walk every flow, keeping the deciding line numbers that hygiene needs. */
-function walkFlows(ticket, configText) {
+function walkFlows(flows, configText) {
   const model = parse(configText);
   const configLines = configText.split('\n');
-  return flowsOf(ticket).map((flow) => {
+  return flows.map((flow) => {
     const result = walk(model, flow);
     const arrived = result.verdict === 'through' || result.verdict === 'host';
     const step = result.steps.find((candidate) => (arrived ? candidate.stage === 'policy' : candidate.state === 'stop' || candidate.state === 'unknown'));
@@ -35,7 +39,7 @@ function walkFlows(ticket, configText) {
  * @returns {object[]} the `flows` array of a judge result
  */
 export function evaluateFlows(ticket, configText) {
-  return walkFlows(ticket, configText).map(({ row }) => row);
+  return walkFlows(flowsOf(ticket), configText).map(({ row }) => row);
 }
 
 /** The statements of the named policy that permitted a flow, or null when no named policy did. */
@@ -105,7 +109,8 @@ function hygieneOf(ticket, session, diff, walked) {
  * @returns {object} verdict, score, counts, flows, hygiene, diff and notes
  */
 export function judge(ticket, session) {
-  const walked = walkFlows(ticket, session.final);
+  const newly = exposed(ticket, session.base, session.final);
+  const walked = walkFlows([...flowsOf(ticket), ...newly.flows], session.final);
   const flows = walked.map(({ row }) => row);
   const diff = diffConfig(session.base, session.final);
   const hygiene = hygieneOf(ticket, session, diff, walked);
@@ -130,7 +135,10 @@ export function judge(ticket, session) {
     if (counts.broken > 0) return 'broke';
     return checked.some((entry) => !entry.ok) ? 'sloppy' : 'clean';
   };
-  return { ticket: ticket.id, verdict: verdict(), score, counts, flows, hygiene, diff, notes: session.rolledBack ? [ROLLBACK_NOTE] : [] };
+  const notes = session.rolledBack ? [ROLLBACK_NOTE] : [];
+  const unlisted = newly.total - newly.flows.length;
+  if (unlisted) notes.push(`${unlisted} more newly open destinations and ports are not listed.`);
+  return { judge: JUDGE_VERSION, ticket: ticket.id, verdict: verdict(), score, counts, flows, hygiene, diff, notes };
 }
 
 /**

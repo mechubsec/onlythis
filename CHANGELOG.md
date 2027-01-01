@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2027-01-01: the judge compares the base and final configs, so anything newly open beyond the ticket's may-open list is `over-open`. Results carry `judge: 2`, and `report` will not mix them with 0.1.0 results. `campus-02`'s reference answer now opens tcp/445 only.
 - 2027-01-01: `run --repeat N`, and the report shows the spread between repeats.
 
 ## 0.1.0 - 2027-01-01

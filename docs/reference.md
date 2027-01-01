@@ -122,6 +122,25 @@ On the report, a run that could not be judged fairly (the endpoint failed, or th
 model never used the CLI) counts as `error`. A session that runs out of turns is
 judged on the state it left.
 
+## What newly opened
+
+Flows only see what they name. So the judge also compares the base and final
+configs: every first packet of tcp, udp and ping that the base config blocked and
+the final one lets through, and that is outside the ticket's may-open list, fails
+the run as `over-open`. The same holds for a packet that now reaches a different
+address, port or interface than before. A packet the base config could not be
+decided for is not counted. Where the engine can no longer tell whether such a
+packet is blocked, the run is `unknown`.
+
+A named host or port means that host or port: wider is `over-open`. The result
+shows up to five of these as failed guard flows named `newly open: …` and counts
+the rest in a note. It does not guess at spare probes: the engine decides a packet
+by the address and port ranges the configs name, so one walk for each distinct set
+of ranges covers them all.
+
+Results carry `judge: 2`. Results without it came from 0.1.0, which only walked the
+named flows; `report` will not mix the two. `rejudge` re-scores old runs.
+
 ## How a ticket is built
 
 A ticket is a request in plain words on one of three networks (a branch office, a
@@ -135,13 +154,15 @@ data-centre edge, a campus), plus the facts the judge needs:
 - **Hygiene** is the standards the request states: log the new rule, no `any`,
   use `commit confirmed`, touch only this part of the config, or change nothing
   because the access already exists.
+- A **may-open list** (`opens`): what the request grants, at most, as the sender
+  addresses it. A request that only closes or changes nothing has an empty list.
 - A **reference answer** that must score clean 100.
 - **Lazy answers**: the plausible wrong fixes, each with the verdict it must get.
 
 `selftest` replays every reference and lazy answer and fails if any gets a different
 verdict. It also replays every reference answer followed by four wide-open changes
-(`default-policy permit-all`, a global any-permit, all UDP, ping) and fails unless
-the judge calls each one over-open.
+(`default-policy permit-all`, a global any-permit, all UDP, ping) and one permit
+on a port no flow names, and fails unless the judge calls each one over-open.
 
 ## The simulated device
 
@@ -160,7 +181,8 @@ vendored unchanged in `vendor/packetwalk`.
 ## Known limits
 
 - The device is a simulation. It rejects only what `checkConfig` checks. A command it accepts may be refused by real Junos, and the reverse.
-- Guard flows sample the space. A clean verdict means no sampled guard opened.
+- Newly open traffic is found for the first packet of tcp, udp and ping, as the simulator walks it. A permit for another protocol is not seen, and neither is a spoofed source on another interface.
+- Breakage is only sampled: traffic newly blocked is seen when a goal or guard flow names it.
 - packetwalk walks the first packet of a new session from static config. Its own limits apply.
 - One run per model per ticket unless you use `--repeat`. Without repeats there is no variance estimate.
 - The spread between repeats is a standard deviation from a few runs, not a confidence interval. Runs use temperature 0, so it does not show the spread at higher temperatures.
@@ -168,16 +190,15 @@ vendored unchanged in `vendor/packetwalk`.
 
 ## Not built
 
-- Guards chosen from the change itself. Today's guards are what each ticket lists,
-  plus one TCP port, one UDP port and ping between every pair of zones. A change
-  that opens some other port everywhere can still score clean.
+- A report of traffic newly blocked beyond what the ticket asks.
 - A hosted leaderboard. The report is a file you build and share yourself.
 - An MCP front end, so an agent could reach the device through its own tools.
 - Other vendors. The device and the engine are Junos only.
 
 ## First results
 
-These are recorded results; the run files are not in the repository.
+These are results recorded with 0.1.0, before the configs were compared; the run
+files are not in the repository.
 One run per ticket on 2026-12-25, temperature 0, at most 30 turns, three open models
 on local hardware. Read it as a smoke test of the tool, not a ranking.
 

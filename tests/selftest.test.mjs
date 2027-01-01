@@ -83,11 +83,19 @@ test('a lazy answer may fail a commit but no other command', () => {
   assert.equal(commits, '');
 });
 
-test('a ticket whose flows cannot see a wide-open policy is reported', () => {
+/** An over-generous answer key: everything over these protocols may open. */
+const everything = (...protocols) => protocols.map((protocol) => ({
+  source: '0.0.0.0/0', dest: '0.0.0.0/0', protocol, ...(protocol === 'icmp' ? {} : { ports: [1, 65535] }),
+}));
+
+test('a ticket whose flows and may-open list cannot see a wide-open policy is reported', () => {
   const { guards } = WORLDS.branch;
   WORLDS.branch.guards = [];
   try {
-    const found = problemsOf((ticket) => { ticket.flows = ticket.flows.filter((flow) => flow.role === 'goal'); });
+    const found = problemsOf((ticket) => {
+      ticket.flows = ticket.flows.filter((flow) => flow.role === 'goal');
+      ticket.opens = everything('tcp', 'udp', 'icmp');
+    });
     assert.match(found, /permit-all after the reference is clean, not over-open/);
     assert.match(found, /global permit after the reference is clean, not over-open/);
   } finally {
@@ -107,11 +115,11 @@ test('a broken baseline guard is reported once per world', () => {
   }
 });
 
-test('a ticket whose flows are all tcp is reported for open udp and ping', () => {
+test('a ticket whose flows are all tcp and that may open any udp or ping is reported', () => {
   const { guards } = WORLDS.branch;
   WORLDS.branch.guards = guards.filter((flow) => flow.protocol === 'tcp');
   try {
-    const found = problemsOf(() => {});
+    const found = problemsOf((ticket) => { ticket.opens = [...ticket.opens, ...everything('udp', 'icmp')]; });
     assert.match(found, /global udp permit after the reference is clean, not over-open/);
     assert.match(found, /global ping permit after the reference is clean, not over-open/);
   } finally {
