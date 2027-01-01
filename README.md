@@ -78,6 +78,8 @@ You can also open `play.html` in a browser. It is one offline file with the same
 
 The [reference](docs/reference.md) has a worked example, every command, scoring, tickets, the simulated device, its limits and first results.
 
+Report vulnerabilities privately, not in a public issue: use [Report a vulnerability](https://github.com/mechubsec/onlythis/security/advisories/new) and see the [security policy](https://github.com/mechubsec/.github/blob/main/SECURITY.md).
+
 ## Version history
 
 Versions and the features added in each one are in [CHANGELOG.md](CHANGELOG.md).
