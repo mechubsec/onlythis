@@ -72,11 +72,11 @@ test('usage errors exit 2', () => {
   assert.equal(cli(['../selftest']).status, 2);
 });
 
-test('no arguments and help print all eight commands', () => {
+test('no arguments and help print all nine commands', () => {
   for (const args of [[], ['help']]) {
     const { status, stdout } = cli(args);
     assert.equal(status, 0);
-    for (const command of ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge']) assert.match(stdout, new RegExp(`^  ${command}\\b`, 'm'));
+    for (const command of ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge', 'mcp']) assert.match(stdout, new RegExp(`^  ${command}\\b`, 'm'));
   }
 });
 
