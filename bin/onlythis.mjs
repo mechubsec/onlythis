@@ -8,7 +8,7 @@ const USAGE = `usage: onlythis <command> [options]
   judge <ticket> --config FILE      judge a config file as the final state
   selftest                          check the ticket pack
   run --endpoint URL --model NAME   run tickets against a model
-      [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--out DIR]
+      [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--repeat N] [--out DIR]
   report [DIR] [-o FILE]            build the report page from run files
   rejudge [DIR]                     judge stored runs again with the current tickets`;
 const COMMANDS = ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge'];

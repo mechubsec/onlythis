@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 2027-01-01: `run --repeat N`, and the report shows the spread between repeats.
+
 ## 0.1.0 - 2027-01-01
 
 First release.

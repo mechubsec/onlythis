@@ -110,7 +110,8 @@ test('the known limits are on the page', () => {
     'The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.',
     'Guard flows sample the space. A clean verdict means no sampled guard opened.',
     'packetwalk walks the first packet of a new session from static config. Its own limits apply.',
-    'One run per model per ticket. No variance estimate.',
+    'One run per model per ticket unless you use <code>--repeat</code>. Without repeats there is no variance estimate.',
+    'The spread between repeats is a standard deviation from a few runs, not a confidence interval.',
     'Only the final state is judged. A change that was open for a while and then rolled back is not seen.',
   ]) assert.ok(html.includes(sentence), sentence);
 });
@@ -204,4 +205,28 @@ test('cli exits 1 when there is no run and 2 on bad usage', async (t) => {
   assert.equal(existsSync(out), false);
   assert.equal(await main(['--nope']), 2);
   assert.equal(await main(['a', 'b']), 2);
+});
+
+test('repeats average per ticket, and the spread is between complete passes', () => {
+  const { leaderboard } = helpers();
+  const [row] = leaderboard([
+    run('a', 't', 'clean', 100), run('a', 'u', 'clean', 100),
+    run('a', 't', 'broke', 60, { repeat: 2 }), run('a', 'u', 'clean', 100, { repeat: 2 }),
+    // An unfinished third pass counts in the averages but not in the spread.
+    run('a', 't', 'clean', 100, { repeat: 3 }),
+  ]);
+  assert.equal(row.total, 2);
+  assert.equal(row.counts.clean, Math.round((2 / 3 + 1) * 1e9) / 1e9);
+  assert.ok(Math.abs(row.meanScore - (260 / 3 + 100) / 2) < 1e-6);
+  assert.equal(row.spread.passes, 2);
+  assert.ok(Math.abs(row.spread.clean - Math.SQRT1_2) < 1e-9);
+  assert.ok(Math.abs(row.spread.score - 20 / Math.SQRT2) < 1e-9);
+});
+
+test('no spread without two complete passes; a made-up repeat number is the first', () => {
+  const { leaderboard } = helpers();
+  assert.equal(leaderboard([run('a', 't', 'clean', 100)])[0].spread, null);
+  const [row] = leaderboard([run('a', 't', 'clean', 100), run('a', 't', 'broke', 0, { repeat: '2', startedAt: '2026-12-25' })]);
+  assert.equal(row.spread, null);
+  assert.equal(row.counts.broke, 1);
 });
