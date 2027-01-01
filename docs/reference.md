@@ -55,6 +55,7 @@ node bin/onlythis.mjs run --endpoint URL --model NAME [--tickets a,b] [--api-key
 node bin/onlythis.mjs rejudge [DIR]                re-score stored runs with the current tickets
 node bin/onlythis.mjs report [DIR] [-o FILE]       build report.html from the run files
 node bin/onlythis.mjs selftest                     check the ticket pack
+node bin/onlythis.mjs mcp                          MCP server on stdin and stdout
 ```
 
 `judge` exits 0 only when the verdict is `clean`. `rejudge` exits 1 when a run
@@ -69,6 +70,29 @@ and judge. Nothing leaves the page. Or use `play <ticket>` in a terminal and typ
 
 "Copy result" on the page gives a run file. Save it as `results/human/<ticket>.json`
 and it appears on the report beside the models.
+
+## Use it from an MCP client
+
+`onlythis mcp` is a Model Context Protocol server on stdin and stdout. The client
+starts it; nothing listens on a network, and it calls nothing out. It speaks
+revision 2026-07-28 and the earlier ones that open with `initialize`.
+
+```json
+{ "mcpServers": { "onlythis": { "command": "node", "args": ["/path/to/onlythis/bin/onlythis.mjs", "mcp"] } } }
+```
+
+| Tool | Takes | Does |
+|---|---|---|
+| `list_tickets` | | The tickets: id, difficulty, title |
+| `show_ticket` | `ticket` | The request and the base config |
+| `start_ticket` | `ticket` | A fresh device; returns a `session` id |
+| `cli` | `session`, `command` | Run CLI lines; output is cut at 8,000 characters |
+| `done` | `session` | Judge the final config and close the session |
+
+Up to 20 sessions can be open, and they end with the server. No run file is
+written, so these sessions do not appear on the report. `done` shows the flows it
+judged, so a second try at the same ticket is no longer blind: use `run` to
+compare models.
 
 ## Run a model
 
@@ -172,7 +196,6 @@ vendored unchanged in `vendor/packetwalk`.
   plus one TCP port, one UDP port and ping between every pair of zones. A change
   that opens some other port everywhere can still score clean.
 - A hosted leaderboard. The report is a file you build and share yourself.
-- An MCP front end, so an agent could reach the device through its own tools.
 - Other vendors. The device and the engine are Junos only.
 
 ## First results

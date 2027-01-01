@@ -54,7 +54,16 @@ node bin/onlythis.mjs show branch-01-guest-printer   # the request and the base 
 node bin/onlythis.mjs play branch-01-guest-printer   # work it yourself; type done to finish
 node bin/onlythis.mjs run --endpoint http://localhost:11434/v1 --model NAME
 node bin/onlythis.mjs report                         # build report.html from the runs
+node bin/onlythis.mjs mcp                            # MCP server on stdin and stdout
 ```
+
+An agent that speaks MCP can work a ticket through its own tools. In Claude Code, from the onlythis folder:
+
+```bash
+claude mcp add onlythis -- node "$PWD/bin/onlythis.mjs" mcp
+```
+
+The [reference](docs/reference.md#use-it-from-an-mcp-client) lists the tools.
 
 You can also open `play.html` in a browser. It is one offline file with the same device, tickets and judge.
 
