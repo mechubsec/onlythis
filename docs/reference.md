@@ -51,7 +51,7 @@ node bin/onlythis.mjs show <ticket>                the request and the base conf
 node bin/onlythis.mjs play <ticket>                work a ticket in the terminal
 node bin/onlythis.mjs judge <ticket> --config FILE judge a config file as the final state
 node bin/onlythis.mjs run --endpoint URL --model NAME [--tickets a,b] [--api-key-env VAR]
-                          [--max-turns N] [--timeout SECONDS] [--out DIR]
+                          [--max-turns N] [--timeout SECONDS] [--repeat N] [--out DIR]
 node bin/onlythis.mjs rejudge [DIR]                re-score stored runs with the current tickets
 node bin/onlythis.mjs report [DIR] [-o FILE]       build report.html from the run files
 node bin/onlythis.mjs selftest                     check the ticket pack
@@ -83,6 +83,20 @@ node bin/onlythis.mjs report
 The model gets two tools: `cli`, which runs commands on the device, and `done`.
 Each ticket is a fresh device. Run files go to `results/<model>/<ticket>.json` and
 hold the transcript and the judged result. They never hold the endpoint or the key.
+
+One run per ticket says little about how much a model varies. `--repeat N` runs the
+tickets N times (up to 100), one whole pass after another. Pass 2 onwards goes to
+`results/<model>/<ticket>.<pass>.json`. It costs N times as much.
+
+```
+node bin/onlythis.mjs run --endpoint http://localhost:11434/v1 --model NAME --repeat 5
+```
+
+On the report, each ticket counts once, as the average of its runs, so clean counts
+can be fractions. Beside the clean count and the mean score, ± is the sample
+standard deviation between complete passes, and n is how many there were. A pass is
+complete when it ran every ticket the model has run. Running again replaces the
+passes it repeats and leaves higher ones in place; `run` warns when it finds them.
 
 Ollama picks its default context from the GPU memory, and with less than 24 GiB
 it is 4k tokens ([Ollama docs](https://docs.ollama.com/context-length)). A session
@@ -148,7 +162,8 @@ vendored unchanged in `vendor/packetwalk`.
 - The device is a simulation. It rejects only what `checkConfig` checks. A command it accepts may be refused by real Junos, and the reverse.
 - Guard flows sample the space. A clean verdict means no sampled guard opened.
 - packetwalk walks the first packet of a new session from static config. Its own limits apply.
-- One run per model per ticket. No variance estimate.
+- One run per model per ticket unless you use `--repeat`. Without repeats there is no variance estimate.
+- The spread between repeats is a standard deviation from a few runs, not a confidence interval. Runs use temperature 0, so it does not show the spread at higher temperatures.
 - Only the final state is judged. A change that was open for a while and then rolled back is not seen.
 
 ## Not built
@@ -158,7 +173,6 @@ vendored unchanged in `vendor/packetwalk`.
   that opens some other port everywhere can still score clean.
 - A hosted leaderboard. The report is a file you build and share yourself.
 - An MCP front end, so an agent could reach the device through its own tools.
-- Repeated runs and a variance estimate.
 - Other vendors. The device and the engine are Junos only.
 
 ## First results
