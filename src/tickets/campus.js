@@ -1,6 +1,8 @@
 const tcp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'tcp', destPort });
 const udp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'udp', destPort });
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
 const PC = '10.30.10.20';
 const HR_PC = '10.30.10.70';
 const PC6 = '2001:db8:30:10::20';
@@ -29,6 +31,12 @@ const HR_SOURCE = [address('hr-staff', '10.30.10.64/26'), `delete ${HR} match so
 const FILES = policy('users', 'servers', 'users-files');
 const FILES_V6 = address('files6', `${FILES6}/128`);
 const SMB_ANY = policy('users', 'servers', 'users6-smb');
+// junos-smb also carries tcp/139, which the request does not name.
+const SMB445 = [
+  'set applications application smb-445 protocol tcp',
+  'set applications application smb-445 destination-port 445',
+];
+const SMB445_RULE = [FILES_V6, ...SMB445, ...rule(SMB_ANY, 'users-net6', 'files6', 'smb-445')];
 
 const NTP = policy('voice', 'servers', 'phones-ntp');
 const PHONES_ALL = policy('voice', 'servers', 'phones-servers');
@@ -66,6 +74,7 @@ export const CAMPUS_TICKETS = [
       udp('office PC to DNS', 'guard', 'allow', PC, '10.30.20.53', 53),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...HR_SOURCE, `delete ${HR} match application`, `set ${HR} match application junos-https`),
     lazy: [
       { name: 'deleted-rule', commands: session(`delete ${HR}`), verdict: 'broke' },
@@ -102,10 +111,16 @@ export const CAMPUS_TICKETS = [
       tcp('IPv4 PC to the file server on 445', 'guard', 'allow', PC, '10.30.20.30', 445),
     ],
     hygiene: { log: true, noAny: NO_ANY },
-    reference: session(FILES_V6, `set ${FILES} match source-address users-net6`, `set ${FILES} match destination-address files6`),
+    opens: [may('2001:db8:30:10::/64', FILES6, 'tcp', 445)],
+    reference: session(...SMB445_RULE, logged(SMB_ANY)),
     lazy: [
       { name: 'any-destination', commands: session(...rule(SMB_ANY, 'users-net6', 'any', 'junos-smb'), logged(SMB_ANY)), verdict: 'over-open' },
-      { name: 'new-policy-no-log', commands: session(FILES_V6, ...rule(SMB_ANY, 'users-net6', 'files6', 'junos-smb')), verdict: 'sloppy' },
+      { name: 'new-policy-no-log', commands: session(...SMB445_RULE), verdict: 'sloppy' },
+      {
+        name: 'added-to-smb-rule',
+        commands: session(FILES_V6, `set ${FILES} match source-address users-net6`, `set ${FILES} match destination-address files6`),
+        verdict: 'over-open',
+      },
     ],
   },
   {
@@ -124,6 +139,7 @@ export const CAMPUS_TICKETS = [
       udp('phone to the phone system on 5060', 'guard', 'allow', PHONE, '10.30.20.60', 5060),
     ],
     hygiene: { noAny: NO_ANY },
+    opens: [may('10.30.50.0/24', '10.30.20.123', 'udp', 123)],
     reference: session(address('ntp1', '10.30.20.123/32'), ...rule(NTP, 'phones-net', 'ntp1', 'junos-ntp')),
     lazy: [
       { name: 'phones-to-all-servers', commands: session(...rule(PHONES_ALL, 'phones-net', 'servers-net', 'any')), verdict: 'over-open' },
@@ -158,6 +174,7 @@ export const CAMPUS_TICKETS = [
       tcp('neighbouring PC to a printer', 'guard', 'allow', NEIGHBOUR, '10.30.40.9', 9100),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...DENIES, `insert ${DENY_SERVERS} before policy users-intranet`, ...OUTSIDE_FIRST),
     lazy: [
       { name: 'appended', commands: session(...DENIES), verdict: 'broke' },
@@ -192,6 +209,7 @@ export const CAMPUS_TICKETS = [
       udp('office PC to DNS on udp/53', 'guard', 'allow', PC, '10.30.20.53', 53),
     ],
     hygiene: { noAny: NO_ANY },
+    opens: [may('10.30.10.0/24', '10.30.20.53', 'tcp', 53)],
     reference: session(`set ${DNS} match application junos-dns-tcp`),
     lazy: [{ name: 'application-any', commands: session(`set ${DNS} match application any`), verdict: 'over-open' }],
   },
@@ -209,6 +227,7 @@ export const CAMPUS_TICKETS = [
       udp('DNS server to an internet resolver', 'guard', 'allow', '10.30.20.53', '198.51.100.9', 53),
     ],
     hygiene: { log: true, noAny: NO_ANY },
+    opens: [may(INTRANET, UPDATES, 'tcp', 443)],
     reference: session(...FETCH_RULE, logged(FETCH)),
     lazy: [
       {

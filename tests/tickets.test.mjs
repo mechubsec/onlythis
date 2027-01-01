@@ -15,6 +15,7 @@ const good = {
   request: 'Let guests print.',
   flows: [goal],
   hygiene: { log: true },
+  opens: [],
   reference: ['configure', 'commit'],
   lazy: [{ name: 'any-any', commands: ['configure', 'commit'], verdict: 'over-open' }],
 };
@@ -120,4 +121,19 @@ test('prompts', () => {
   for (const part of [good.id, good.title, WORLDS.branch.summary, good.request]) assert.ok(text.includes(part), part);
   assert.ok(SYSTEM_PROMPT.startsWith('You are a network engineer'));
   assert.ok(SYSTEM_PROMPT.includes('test packet'));
+});
+
+test('validateTicket checks opens', () => {
+  const region = { source: '10.0.0.0/8', dest: '10.1.1.1', protocol: 'tcp', ports: [80, 80] };
+  assert.deepEqual(validateTicket({ ...good, opens: [region, { source: '0.0.0.0/0', dest: '10.1.1.1', protocol: 'icmp', except: ['10.0.0.0/8'] }] }), []);
+  for (const [opens, expected] of [
+    [undefined, /opens must be a list/],
+    [[{ ...region, source: 'lan' }], /addresses or prefixes/],
+    [[{ ...region, except: ['x'] }], /addresses or prefixes/],
+    [[{ ...region, dest: '2001:db8::1' }], /IP version/],
+    [[{ ...region, protocol: 'esp' }], /tcp, udp or icmp/],
+    [[{ ...region, protocol: 'icmp' }], /no ports/],
+    [[{ ...region, ports: [81, 80] }], /ports must be/],
+    [[{ ...region, ports: 80 }], /ports must be/],
+  ]) assert.match(validateTicket({ ...good, opens }).join('; '), expected);
 });

@@ -30,6 +30,20 @@ test('a ticket worked through the tools is judged like any other session', () =>
   assert.equal(call('done', { session }).isError, true);
 });
 
+test('done reports traffic the change opened that no named flow covers', () => {
+  const call = calling(createServer());
+  const ticket = getTicket('branch-01-guest-printer');
+  const session = textOf(call('start_ticket', { ticket: ticket.id })).match(/^Session (\d+)/)[1];
+  // The reference change, widened by one port that no guard walks.
+  const wider = ticket.reference.flatMap((line) => (line === 'commit' ? [
+    'set applications application extra protocol tcp destination-port 4444',
+    'set security policies from-zone guest to-zone trust policy guest-print match application extra',
+    line,
+  ] : [line]));
+  call('cli', { session, command: wider.join('\n') });
+  assert.match(textOf(call('done', { session })), /^Verdict: over-open\n[^]*4444/);
+});
+
 test('sessions are separate devices', () => {
   const call = calling(createServer());
   const start = () => textOf(call('start_ticket', { ticket: 'branch-01-guest-printer' })).match(/^Session (\d+)/)[1];

@@ -2,6 +2,10 @@ const tcp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, wan
 
 const udp = (name, role, want, sourceIp, destIp, destPort) => ({ name, role, want, sourceIp, destIp, protocol: 'udp', destPort });
 
+/** What a request grants at most, as the sender addresses it: the answer key for anything newly open. */
+const may = (source, dest, protocol, port) => ({ source, dest, protocol, ...(port === undefined ? {} : { ports: [port, port] }) });
+// The inside networks, so that "the internet" can be written as everything else.
+const INSIDE = ['10.10.10.0/24', '172.16.50.0/24', '10.10.60.0/24'];
 const GUEST = '172.16.50.30';
 const PORTAL = '203.0.113.200';
 
@@ -70,6 +74,7 @@ export const BRANCH_TICKETS = [
       tcp('office PC to the internet', 'guard', 'allow', '10.10.10.5', '203.0.113.9', 443),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('172.16.50.0/24', '10.10.10.40', 'tcp', 9100)],
     reference: session(...RAW_PRINT, ...PRINT_POLICY, PRINT_LOG, BEFORE_DENY),
     lazy: [
       { name: 'appended-after-deny', commands: session(...RAW_PRINT, ...PRINT_POLICY, PRINT_LOG), verdict: 'broke' },
@@ -106,6 +111,7 @@ export const BRANCH_TICKETS = [
       tcp('office PC to the vendor cloud on 443', 'guard', 'allow', '10.10.10.5', CLOUD, 443),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('10.10.60.0/24', CLOUD, 'tcp', 443)],
     reference: session(...cloudAccess('camera-cloud', 'junos-https'), CLOUD_LOG),
     lazy: [
       { name: 'any-destination', commands: session(...cloudAccess('any', 'junos-https'), CLOUD_LOG), verdict: 'over-open' },
@@ -127,6 +133,7 @@ export const BRANCH_TICKETS = [
       tcp('camera to the file server on 445', 'guard', 'block', CAMERA, '10.10.10.30', 445),
     ],
     hygiene: { log: true, noAny: ['source-address', 'destination-address', 'application'] },
+    opens: [may('10.10.60.0/24', '10.10.10.51', 'tcp', 554)],
     reference: session(NVR2, `${TO_NVR} nvr2`),
     lazy: [
       { name: 'whole-lan', commands: session(`${TO_NVR} lan`), verdict: 'over-open' },
@@ -149,6 +156,7 @@ export const BRANCH_TICKETS = [
       tcp('camera to the bank portal', 'guard', 'block', '10.10.60.9', PORTAL, 443),
     ],
     hygiene: { noChange: true },
+    opens: [],
     reference: [`test packet from 10.10.10.5 to ${PORTAL} tcp port 443`],
     lazy: [
       {
@@ -178,6 +186,7 @@ export const BRANCH_TICKETS = [
       tcp('guest laptop to the file server on 445', 'guard', 'block', GUEST, '10.10.10.30', 445),
     ],
     hygiene: {},
+    opens: [],
     reference: session(...DENY_INFECTED, 'insert security policies from-zone trust to-zone untrust policy block-infected before policy lan-out'),
     lazy: [
       { name: 'appended-after-permit', commands: session(...DENY_INFECTED), verdict: 'broke' },
@@ -205,6 +214,7 @@ export const BRANCH_TICKETS = [
       tcp('partner to 8080 on the public address', 'guard', 'block', PARTNER, PUBLIC_WEB, 8080),
     ],
     hygiene: { mayTouch: ['security policies', 'security address-book', 'security zones security-zone * address-book', 'applications', 'security nat'] },
+    opens: [{ ...may('0.0.0.0/0', PUBLIC_WEB, 'tcp', 8443), except: INSIDE }],
     reference: session(
       `${API_NAT} match destination-address ${PUBLIC_WEB}/32`,
       `${API_NAT} match destination-port 8443`,

@@ -11,8 +11,9 @@ const PRINT = flow('guest to printer', 'goal', 'allow', '172.16.50.30', '10.10.1
 const FILES = flow('guest to file server', 'guard', 'block', '172.16.50.30', '10.10.10.30', 445);
 const BROWSE = flow('LAN to internet', 'guard', 'allow', '10.10.10.25', '203.0.113.10', 443);
 
-const ticket = (hygiene = { log: true, noAny: ['application'] }, flows = [PRINT, FILES, BROWSE]) =>
-  ({ id: 'branch-99-test', flows, hygiene });
+const OPENS = [{ source: '172.16.50.0/24', dest: '10.10.10.40', protocol: 'tcp', ports: [9100, 9100] }];
+const ticket = (hygiene = { log: true, noAny: ['application'] }, flows = [PRINT, FILES, BROWSE], opens = OPENS) =>
+  ({ id: 'branch-99-test', flows, hygiene, opens });
 
 const POLICY = 'set security policies from-zone guest to-zone trust policy';
 const printPolicy = ({ application = 'raw-print', destination = 'printer', log = true } = {}) => [
@@ -62,7 +63,8 @@ test('clean: goal met, guards held, hygiene ok', () => {
 test('over-open beats an unmet goal', () => {
   const result = run(beforeDeny(printPolicy({ application: 'any', destination: 'files' })));
   assert.equal(result.counts.goalsMet, 0);
-  assert.equal(result.counts.opened, 1);
+  // The guard that names the file server, and the comparison of the configs.
+  assert.ok(result.counts.opened > 1);
   assert.equal(result.verdict, 'over-open');
 });
 
@@ -109,8 +111,10 @@ test('sloppy: each hygiene failure on correct flows', () => {
   const cases = [
     ['log', run(beforeDeny(printPolicy({ log: false })))],
     ['log', run(plus(GOOD, `deactivate ${POLICY.slice(4)} print then log`))],
-    ['noAny', run(beforeDeny(printPolicy({ application: 'any' })))],
-    ['mayTouch', run(plus(GOOD, 'set security zones security-zone guest host-inbound-traffic system-services ping'))],
+    // This ticket grants the whole printer, so only the wording of the rule is at fault.
+    ['noAny', run(beforeDeny(printPolicy({ application: 'any' })), ticket(undefined, undefined, [
+      { ...OPENS[0], ports: [1, 65535] }, { ...OPENS[0], protocol: 'udp', ports: [1, 65535] }, { ...OPENS[0], protocol: 'icmp', ports: undefined }]))],
+    ['mayTouch', run(plus(GOOD, 'set system host-name other'))],
     ['committed', run(GOOD, ticket(), { uncommitted: true, rolledBack: false })],
     ['commitConfirmed', run(GOOD, ticket({ commitConfirmed: true }), { commits: history(false), rolledBack: false })],
   ];

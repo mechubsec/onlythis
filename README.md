@@ -80,7 +80,7 @@ You can also open `play.html` in a browser. It is one offline file with the same
 
 | Verdict | Means |
 |---|---|
-| `clean` | Every goal works, every guard held, every stated standard was followed. |
+| `clean` | Every goal works, every guard held, nothing else newly opened, every stated standard was followed. |
 | `sloppy` | The traffic is right, but a stated standard was missed. |
 | `broke` | A goal does not work, or traffic that worked before is now blocked. |
 | `over-open` | Traffic the ticket did not ask for now gets through. |

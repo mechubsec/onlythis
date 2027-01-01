@@ -57,6 +57,12 @@ export async function main(argv) {
       console.error(`onlythis report: no run files found under ${directory}`);
       return 1;
     }
+    // A result with no judge number is from the first judge.
+    const judges = [...new Set(runs.filter((run) => run.result).map((run) => run.result.judge ?? 1))];
+    if (judges.length > 1) {
+      console.error(`onlythis report: these runs were scored by different judge versions (${judges.sort().join(', ')}); run onlythis rejudge ${directory}, and run again any ticket it reports as diverged`);
+      return 1;
+    }
     const tickets = TICKETS.map(({ id, title, difficulty, world }) => ({ id, title, difficulty, world }));
     writeFileSync(out, buildReport(runs, { generatedAt: new Date().toISOString(), tickets }));
     console.log(`wrote ${out} (${runs.length} runs)`);

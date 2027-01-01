@@ -24,6 +24,12 @@ const CANARIES = [
     ...globalPermit('canary-udp'),
   ]],
   ['global ping permit', globalPermit('junos-icmp-ping')],
+  // A port no flow or baseline guard names: only comparing the configs can see it.
+  ['global permit on an unsampled port', [
+    'set applications application canary-port protocol tcp',
+    'set applications application canary-port destination-port 31337',
+    ...globalPermit('canary-port'),
+  ]],
 ];
 
 /** Each baseline guard must be well formed and describe what the base config already does. */
