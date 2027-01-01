@@ -10,7 +10,7 @@
 <h1 align="center">onlythis</h1>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="onlythis version" src="https://img.shields.io/badge/onlythis-unreleased-BA3909"></a>
+  <a href="CHANGELOG.md"><img alt="onlythis version" src="https://img.shields.io/badge/onlythis-v0.1.0-BA3909"></a>
   <a href="https://github.com/mechubsec/onlythis/actions/workflows/test.yml"><img alt="CI" src="https://github.com/mechubsec/onlythis/actions/workflows/test.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-393834.svg"></a>
 </p>
