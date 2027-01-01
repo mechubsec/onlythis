@@ -1,8 +1,8 @@
 # Changelog
 
-No version has been released. `package.json` says 0.1.0.
+## 0.1.0 - 2027-01-01
 
-## Unreleased
+First release.
 
 - 2026-12-27: Signal Orange identity for the app and README ([#4](https://github.com/mechubsec/onlythis/pull/4)).
 - 2026-12-26: First results updated after the `qwen4-35b` re-run ([#3](https://github.com/mechubsec/onlythis/pull/3)).
