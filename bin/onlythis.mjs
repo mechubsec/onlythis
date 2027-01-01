@@ -10,8 +10,9 @@ const USAGE = `usage: onlythis <command> [options]
   run --endpoint URL --model NAME   run tickets against a model
       [--tickets a,b] [--api-key-env VAR] [--max-turns N] [--timeout SECONDS] [--repeat N] [--out DIR]
   report [DIR] [-o FILE]            build the report page from run files
-  rejudge [DIR]                     judge stored runs again with the current tickets`;
-const COMMANDS = ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge'];
+  rejudge [DIR]                     judge stored runs again with the current tickets
+  mcp                               serve the device to an MCP client on stdin and stdout`;
+const COMMANDS = ['list', 'show', 'play', 'judge', 'selftest', 'run', 'report', 'rejudge', 'mcp'];
 
 /** Route to src/cli/<command>.js and return the exit code. */
 async function dispatch([command, ...argv]) {

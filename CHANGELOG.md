@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2027-01-01: `onlythis mcp`, a Model Context Protocol server on stdin and stdout over the same device, tickets and judge.
 - 2027-01-01: `run --repeat N`, and the report shows the spread between repeats.
 
 ## 0.1.0 - 2027-01-01
