@@ -322,6 +322,9 @@ test('run: usage errors make no request and write nothing', async (t) => {
   for (const argv of [
     [...base, '--tickets', `${ticket.id},nope`],
     [...base, '--max-turns', '0'],
+    [...base, '--repeat', '0'],
+    [...base, '--repeat', '1.5'],
+    [...base, '--repeat', '101'],
     [...base, '--timeout', 'soon'],
     [...base, '--api-key-env', 'ONLYTHIS_UNSET_KEY'],
     ['--model', 'm', '--out', out],
@@ -398,4 +401,21 @@ test('run: a model name of dots stays inside the output folder; errors are one c
   assert.deepEqual(readdirSync(out), ['--']);
   assert.match(output, /HTTP 500: bad \[2Jthing  \d+  0 turns/);
   assert.match(output, /\nerror 1$/);
+});
+
+test('run: --repeat writes a file per pass and warns about higher passes left behind', async (t) => {
+  const out = temporary(t);
+  const base = ['--endpoint', ENDPOINT, '--model', 'm', '--tickets', ticket.id, '--out', out];
+  const warn = t.mock.method(console, 'warn', () => {});
+  const repeated = await command(t, [...base, '--repeat', '2'], scripted(calls(done), calls(done)).fetchImpl);
+  assert.equal(repeated.code, 0);
+  assert.match(repeated.output, / #1 [\s\S]* #2 /);
+  assert.deepEqual(readdirSync(join(out, 'm')).sort(), [`${ticket.id}.2.json`, `${ticket.id}.json`]);
+  const stored = (name) => JSON.parse(readFileSync(join(out, 'm', name), 'utf8'));
+  assert.equal(stored(`${ticket.id}.json`).repeat, undefined);
+  assert.equal(stored(`${ticket.id}.2.json`).repeat, 2);
+  const again = t.mock.method(console, 'warn', () => {});
+  await command(t, base, scripted(calls(done)).fetchImpl);
+  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(again.mock.callCount(), 1);
 });

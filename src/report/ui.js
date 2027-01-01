@@ -23,13 +23,14 @@ const judgedScore = (run) => (Number.isFinite(run.result?.score) ? run.result.sc
 // A run with an error ranks as one: untouched config can otherwise judge as clean.
 const verdictOf = (run) => (run.error ? 'error' : judgedVerdict(run));
 const scoreOf = (run) => (verdictOf(run) === 'error' ? 0 : judgedScore(run));
-const keyOf = (model, ticket) => JSON.stringify([model, ticket]);
+const keyOf = (...parts) => JSON.stringify(parts);
+const repeatOf = (run) => (Number.isInteger(run.repeat) && run.repeat > 1 ? run.repeat : 1);
 
-/** One run per model and ticket: the latest by start time. */
+/** One run per model, ticket and repeat: the latest by start time. */
 const latestRuns = (runs) => {
   const latest = new Map();
   for (const run of runs) {
-    const key = keyOf(run.model, run.ticket);
+    const key = keyOf(run.model, run.ticket, repeatOf(run));
     if (!latest.has(key) || textOf(run.startedAt) >= textOf(latest.get(key).startedAt)) latest.set(key, run);
   }
   return [...latest.values()];
@@ -42,21 +43,53 @@ const ticketColumns = (runs, pack = []) => {
   return [...known, ...others.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))];
 };
 
+const groupBy = (items, key) => {
+  const groups = new Map();
+  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  return groups;
+};
+const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
+// Averages of the same runs in another order must still tie.
+const rounded = (number) => Math.round(number * 1e9) / 1e9;
+/** Sample standard deviation of two or more numbers. */
+const deviation = (numbers) => {
+  const mean = sum(numbers) / numbers.length;
+  return Math.sqrt(sum(numbers.map((number) => (number - mean) ** 2)) / (numbers.length - 1));
+};
+
+/**
+ * How much one model's headline numbers move between passes. Only passes that ran
+ * every ticket the model has are compared; null when there are fewer than two.
+ */
+const spreadOf = (own, ticketsRun, ticketCount) => {
+  const complete = [...groupBy(own, repeatOf).values()].filter((pass) => pass.length === ticketsRun);
+  if (complete.length < 2) return null;
+  return {
+    passes: complete.length,
+    clean: deviation(complete.map((pass) => pass.filter((run) => verdictOf(run) === 'clean').length)),
+    score: deviation(complete.map((pass) => sum(pass.map(scoreOf)) / ticketCount)),
+  };
+};
+
 /**
  * Rows sorted by clean count, then mean score, then model name; exact ties share a rank.
  * The mean is over every ticket column, so a ticket not run scores 0, as an error run does.
+ * A ticket run several times counts once: its verdicts as shares and its score as their mean.
  */
 const leaderboard = (runs, pack = []) => {
   const latest = latestRuns(runs);
   const ticketCount = ticketColumns(latest, pack).length;
-  const byModel = new Map();
-  for (const run of latest) byModel.set(run.model, [...(byModel.get(run.model) ?? []), run]);
-  const sorted = [...byModel].map(([model, own]) => ({
-    model,
-    total: own.length,
-    counts: Object.fromEntries(VERDICTS.map((verdict) => [verdict, own.filter((run) => verdictOf(run) === verdict).length])),
-    meanScore: own.reduce((sum, run) => sum + scoreOf(run), 0) / ticketCount,
-  })).sort((a, b) => b.counts.clean - a.counts.clean || b.meanScore - a.meanScore || a.model.localeCompare(b.model));
+  const sorted = [...groupBy(latest, (run) => run.model)].map(([model, own]) => {
+    const byTicket = [...groupBy(own, (run) => run.ticket).values()];
+    const perTicket = (value) => rounded(sum(byTicket.map((runs) => sum(runs.map(value)) / runs.length)));
+    return {
+      model,
+      total: byTicket.length,
+      counts: Object.fromEntries(VERDICTS.map((verdict) => [verdict, perTicket((run) => Number(verdictOf(run) === verdict))])),
+      meanScore: perTicket(scoreOf) / ticketCount,
+      spread: spreadOf(own, byTicket.length, ticketCount),
+    };
+  }).sort((a, b) => b.counts.clean - a.counts.clean || b.meanScore - a.meanScore || a.model.localeCompare(b.model));
   const tied = (a, b) => a.counts.clean === b.counts.clean && a.meanScore === b.meanScore;
   return sorted.map((row) => ({ ...row, rank: sorted.findIndex((other) => tied(other, row)) + 1 }));
 };
@@ -93,7 +126,9 @@ function start(document) {
   const runs = latestRuns(data.runs);
   const rows = leaderboard(data.runs, data.tickets);
   const tickets = ticketColumns(runs, data.tickets);
-  const byKey = new Map(runs.map((run) => [keyOf(run.model, run.ticket), run]));
+  const byKey = groupBy([...runs].sort((a, b) => repeatOf(a) - repeatOf(b)), (run) => keyOf(run.model, run.ticket));
+  const repeated = [...byKey.values()].some((own) => own.length > 1);
+  const count = (number) => (Number.isInteger(number) ? String(number) : number.toFixed(1));
   const byId = (id) => document.getElementById(id);
 
   const el = (tag, attributes = {}, ...children) => {
@@ -129,7 +164,7 @@ function start(document) {
   const headings = VERDICTS.map((verdict) => el('span', { class: `head v-${verdict}` }, shape(SHAPES[verdict]), verdict));
   byId('leaderboard').append(table(['#', 'Model', 'Verdicts', ...headings, 'Mean score'], rows.map((row) => {
     const bar = el('div', { class: 'bar', 'aria-hidden': 'true' }, ...VERDICTS.filter((verdict) => row.counts[verdict]).map((verdict) => {
-      const segment = el('span', { class: `v-${verdict}`, title: `${row.counts[verdict]} ${verdict}` });
+      const segment = el('span', { class: `v-${verdict}`, title: `${count(row.counts[verdict])} ${verdict}` });
       segment.style.flexGrow = row.counts[verdict];
       return segment;
     }));
@@ -141,11 +176,13 @@ function start(document) {
       el('td', { class: 'num rank' }, String(row.rank)),
       el('th', { scope: 'row', class: 'model' }, row.model, row.total < tickets.length ? el('small', {}, `ran ${row.total} of ${tickets.length}`) : null),
       el('td', { class: 'bar-cell' }, bar),
-      ...VERDICTS.map((verdict) => el('td', { class: `num count v-${verdict}${row.counts[verdict] ? '' : ' zero'}` }, String(row.counts[verdict]))),
-      el('td', { class: 'num score' }, row.meanScore.toFixed(1)));
+      ...VERDICTS.map((verdict) => el('td', { class: `num count v-${verdict}${row.counts[verdict] ? '' : ' zero'}` }, count(row.counts[verdict]),
+        verdict === 'clean' && row.spread ? el('small', { class: 'spread' }, `± ${row.spread.clean.toFixed(1)}`) : null)),
+      el('td', { class: 'num score' }, row.meanScore.toFixed(1),
+        row.spread ? el('small', { class: 'spread' }, `± ${row.spread.score.toFixed(1)} (n=${row.spread.passes})`) : null));
   })));
 
-  byId('footnote').textContent = `Mean score is a model's total score divided by all ${plural(tickets.length, 'ticket')}. A ticket it did not run scores 0, and so does a run that ended in error. Equal results share a rank.`;
+  byId('footnote').textContent = `Mean score is a model's total score divided by all ${plural(tickets.length, 'ticket')}. A ticket it did not run scores 0, and so does a run that ended in error. Equal results share a rank.${repeated ? ' A ticket run more than once counts once, as the average of its runs. ± is the standard deviation between complete passes (n of them).' : ''}`;
 
   let opener = null;
   const detail = byId('detail');
@@ -197,7 +234,7 @@ function start(document) {
     return blocks.length ? el('div', { class: 'transcript' }, ...blocks) : none('No transcript recorded.');
   };
 
-  const open = (run, button) => {
+  const open = (run, button, repeat) => {
     opener?.removeAttribute('aria-current');
     opener = button;
     button.setAttribute('aria-current', 'true');
@@ -205,7 +242,7 @@ function start(document) {
     const result = run.result;
     const back = el('button', { type: 'button', class: 'primary' }, 'Back to grid');
     back.addEventListener('click', close);
-    const title = el('h2', { tabindex: '-1' }, `${run.ticket} · ${run.model}`);
+    const title = el('h2', { tabindex: '-1' }, `${run.ticket} · ${run.model}${repeat}`);
     const facts = [
       ['Score', verdict === 'error' ? null : `${scoreOf(run)} of 100`], ['Turns', run.turns], ['Seconds', run.seconds],
       ['Prompt tokens', run.usage?.promptTokens], ['Completion tokens', run.usage?.completionTokens], ['Started', run.startedAt],
@@ -226,14 +263,17 @@ function start(document) {
   byId('grid').append(table(['Ticket', ...rows.map((row) => row.model)], tickets.map((ticket) => el('tr', {},
     el('th', { scope: 'row' }, ticket),
     ...rows.map(({ model }) => {
-      const run = byKey.get(keyOf(model, ticket));
-      if (!run) return el('td', { class: 'absent' }, shape(NOT_RUN), 'not run');
-      const verdict = verdictOf(run);
-      const label = `${ticket}, ${model}: ${verdict}, score ${scoreOf(run)}`;
-      const button = el('button', { type: 'button', class: `cell v-${verdict}`, 'aria-label': label, title: label },
-        shape(SHAPES[verdict]), el('span', {}, verdict), el('span', { class: 'num' }, String(scoreOf(run))));
-      button.addEventListener('click', () => open(run, button));
-      return el('td', {}, button);
+      const own = byKey.get(keyOf(model, ticket));
+      if (!own) return el('td', { class: 'absent' }, shape(NOT_RUN), 'not run');
+      return el('td', {}, ...own.map((run) => {
+        const verdict = verdictOf(run);
+        const repeat = own.length > 1 ? ` · repeat ${repeatOf(run)}` : '';
+        const label = `${ticket}, ${model}${repeat}: ${verdict}, score ${scoreOf(run)}`;
+        const button = el('button', { type: 'button', class: `cell v-${verdict}`, 'aria-label': label, title: label },
+          shape(SHAPES[verdict]), el('span', {}, verdict), el('span', { class: 'num' }, String(scoreOf(run))));
+        button.addEventListener('click', () => open(run, button, repeat));
+        return button;
+      }));
     })))));
 
   // Keeps a focused cell out from under the sticky header row and first column.

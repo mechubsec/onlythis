@@ -69,6 +69,8 @@
   #grid tbody th { font-size: 12.5px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cell { display: flex; align-items: center; gap: 6px; width: 100%; font: 600 12.5px var(--sans); color: var(--v); background: color-mix(in srgb, var(--v) 11%, transparent); border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
   .cell .num { margin-left: auto; font-weight: 400; color: var(--muted); }
+  .cell + .cell { margin-top: 3px; }
+  .spread { display: block; font: 12px var(--sans); color: var(--muted); white-space: nowrap; }
   .cell:hover { border-color: var(--v); }
   .cell[aria-current] { border-color: var(--text); }
   .absent { color: var(--muted); font-size: 12px; text-align: center; white-space: nowrap; }
@@ -151,7 +153,8 @@
       <li>The device is a simulation. It rejects only what <code>checkConfig</code> checks. A command it accepts may be refused by real Junos, and the reverse.</li>
       <li>Guard flows sample the space. A clean verdict means no sampled guard opened.</li>
       <li>packetwalk walks the first packet of a new session from static config. Its own limits apply.</li>
-      <li>One run per model per ticket. No variance estimate.</li>
+      <li>One run per model per ticket unless you use <code>--repeat</code>. Without repeats there is no variance estimate.</li>
+      <li>The spread between repeats is a standard deviation from a few runs, not a confidence interval. Runs use temperature 0, so it does not show the spread at higher temperatures.</li>
       <li>Only the final state is judged. A change that was open for a while and then rolled back is not seen.</li>
     </ul>
   </section>

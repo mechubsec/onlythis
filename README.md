@@ -64,6 +64,7 @@ You can also open `play.html` in a browser. It is one offline file with the same
 | `--api-key-env VAR` | `run` | Send the API key held in this environment variable |
 | `--max-turns N` | `run` | Turns per ticket (default 30) |
 | `--timeout SECONDS` | `run` | Time limit per request (default 300) |
+| `--repeat N` | `run` | Run the tickets N times and report the spread (default 1) |
 | `--out DIR` | `run` | Where run files go (default `results`) |
 | `--config FILE` | `judge` | Judge a config file in `set` form as the final state |
 | `-o FILE` | `report` | Report file name (default `report.html`) |
